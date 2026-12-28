@@ -8,17 +8,23 @@ typealias LocalState = SwiftUI.State
 /// Medidas de um ecrã: com notch físico, ou com uma "pílula" simulada.
 struct Metrics: Equatable {
     var hasNotch: Bool
-    var gap: CGFloat       // largura do notch físico (ou do título, sem notch)
+    var notchWidth: CGFloat
     var barHeight: CGFloat
 
-    static let expanded = CGSize(width: 400, height: 168)
-    static let canvas = CGSize(width: 460, height: 230)
-
-    var wing: CGFloat { barHeight + 6 }
     var contentTop: CGFloat { (hasNotch ? barHeight : 10) + 8 }
-    var expandedSize: CGSize {
-        CGSize(width: max(Metrics.expanded.width, gap + 120),
-               height: Metrics.expanded.height + (hasNotch ? barHeight : 10))
+
+    /// Espaço entre a capa e as barrinhas: o notch físico ou o título.
+    func gap(_ p: Prefs) -> CGFloat { hasNotch ? notchWidth : p.compactTitle ? p.pillTitleWidth : 12 }
+    func wing(_ p: Prefs) -> CGFloat { p.compactArtwork || p.compactBars ? barHeight + 6 : hasNotch ? 0 : 10 }
+
+    func expandedSize(_ p: Prefs) -> CGSize {
+        CGSize(width: max(p.panelWidth, notchWidth + 120),
+               height: (hasNotch ? barHeight : 10) + 168 - (p.showProgress ? 0 : 26))
+    }
+    /// Tamanho da janela transparente: o painel mais folga para a sombra e o ressalto.
+    func canvas(_ p: Prefs) -> CGSize {
+        let size = expandedSize(p)
+        return CGSize(width: size.width + 80, height: size.height + 50)
     }
 }
 
@@ -28,12 +34,16 @@ final class NotchState: ObservableObject {
     @Published var metrics: Metrics
     init(metrics: Metrics) { self.metrics = metrics }
 
-    func compactSize(hasTrack: Bool) -> CGSize {
-        if metrics.hasNotch {
-            return CGSize(width: metrics.gap + (hasTrack ? metrics.wing * 2 : 0), height: metrics.barHeight)
-        }
-        guard hasTrack, !fullscreen else { return .zero }
-        return CGSize(width: metrics.gap + metrics.wing * 2, height: metrics.barHeight)
+    static func isActive(_ track: Track?, _ p: Prefs) -> Bool {
+        guard let track else { return false }
+        return track.playing || !p.hideWhenPaused
+    }
+
+    func compactSize(active: Bool, _ p: Prefs) -> CGSize {
+        let full = CGSize(width: metrics.gap(p) + metrics.wing(p) * 2, height: metrics.barHeight)
+        if metrics.hasNotch { return active ? full : CGSize(width: metrics.notchWidth, height: metrics.barHeight) }
+        let hasContent = p.compactArtwork || p.compactBars || p.compactTitle
+        return active && hasContent && !(fullscreen && p.hideInFullscreen) ? full : .zero
     }
 }
 
@@ -68,6 +78,8 @@ struct NotchShape: Shape {
 struct NotchView: View {
     @ObservedObject var state: NotchState
     @ObservedObject var media: Media
+    @ObservedObject var settings: Settings
+    var openSettings: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Phase: Equatable { var open: Bool; var size: CGSize }
@@ -75,12 +87,17 @@ struct NotchView: View {
     var body: some View {
         let open = state.expanded
         let metrics = state.metrics
-        let compact = state.compactSize(hasTrack: media.track != nil)
+        let prefs = settings.prefs
+        let active = NotchState.isActive(media.track, prefs)
+        let wing = metrics.wing(prefs)
+        let panel = metrics.expandedSize(prefs)
+        let compact = state.compactSize(active: active, prefs)
         let hidden = !open && compact.width == 0
+        let tint = prefs.artworkTint ? media.tint : settings.tint
         // Escondida, a pílula mantém a largura e recolhe para cima do ecrã.
-        let size = open ? metrics.expandedSize
-            : hidden ? CGSize(width: metrics.gap + metrics.wing * 2, height: 0) : compact
-        let shape = NotchShape(ear: open ? 10 : 5, radius: open ? 28 : 10)
+        let size = open ? panel
+            : hidden ? CGSize(width: metrics.gap(prefs) + wing * 2, height: 0) : compact
+        let shape = NotchShape(ear: open ? 10 : 5, radius: open ? prefs.cornerRadius : 10)
         let top = metrics.contentTop
 
         // Fundo e conteúdo são camadas sobre um retângulo com o tamanho exato, para que
@@ -95,15 +112,16 @@ struct NotchView: View {
                 Color.clear
                     .overlay(alignment: .top) {
                         if open {
-                            Expanded(media: media, reduceMotion: reduceMotion)
+                            Expanded(media: media, prefs: prefs, tint: tint, cascade: prefs.cascade && !reduceMotion,
+                                     openSettings: openSettings)
                                 .padding(.top, top)
-                                .frame(width: metrics.expandedSize.width, height: metrics.expandedSize.height, alignment: .top)
+                                .frame(width: panel.width, height: panel.height, alignment: .top)
                                 .transition(.asymmetric(insertion: .identity,
                                                         removal: .opacity.animation(.easeOut(duration: 0.1))))
-                        } else if let track = media.track, !metrics.hasNotch, !hidden {
+                        } else if let track = media.track, !metrics.hasNotch, !hidden, prefs.compactTitle {
                             Text(track.title).font(.system(size: 11, weight: .medium)).lineLimit(1)
                                 .foregroundStyle(.white.opacity(0.9))
-                                .frame(width: metrics.gap, height: metrics.barHeight)
+                                .frame(width: metrics.gap(prefs), height: metrics.barHeight)
                                 .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.14)),
                                                         removal: .opacity.animation(.easeOut(duration: 0.06))))
                         }
@@ -115,33 +133,34 @@ struct NotchView: View {
                     let side = open ? Expanded.artwork : metrics.barHeight - 12
                     Button(action: media.openSource) { Artwork(image: media.artwork, side: side) }
                         .buttonStyle(.plain).help("Abrir a app que está a tocar")
-                        .offset(x: open ? Expanded.inset : (metrics.wing - side) / 2,
+                        .offset(x: open ? Expanded.inset : (wing - side) / 2,
                                 y: open ? top : hidden ? -metrics.barHeight : 6)
-                        .opacity(hidden ? 0 : 1)
+                        .opacity(open || (active && !hidden && prefs.compactArtwork) ? 1 : 0)
                         .transition(.opacity)
                 }
             }
             .overlay(alignment: .topTrailing) {
                 if let track = media.track {
                     let bars = CGSize(width: 18, height: 15)
-                    Bars(playing: track.playing, color: media.tint)
+                    Bars(playing: track.playing, color: tint)
                         .frame(width: bars.width, height: bars.height)
-                        .offset(x: open ? -Expanded.inset : -(metrics.wing - bars.width) / 2,
+                        .offset(x: open ? -Expanded.inset : -(wing - bars.width) / 2,
                                 y: open ? top + (Expanded.artwork - bars.height) / 2
                                     : hidden ? -metrics.barHeight : (metrics.barHeight - bars.height) / 2)
-                        .opacity(hidden ? 0 : 1)
+                        .opacity(prefs.compactBars && (open || (active && !hidden)) ? 1 : 0)
                         .transition(.opacity)
                 }
             }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(motion(open: open), value: Phase(open: open, size: size))
+        .animation(motion(open: open, prefs), value: Phase(open: open, size: size))
         .environment(\.colorScheme, .dark)
     }
 
-    /// Abre com um ligeiro ressalto; fecha mais depressa e sem ressalto.
-    private func motion(open: Bool) -> Animation {
+    /// Abre com o ressalto escolhido; fecha mais depressa e quase sem ressalto.
+    private func motion(open: Bool, _ p: Prefs) -> Animation {
         if reduceMotion { return .easeInOut(duration: 0.2) }
-        return open ? .spring(response: 0.42, dampingFraction: 0.76) : .spring(response: 0.34, dampingFraction: 0.95)
+        return open ? .spring(response: 0.42 / p.speed, dampingFraction: 1 - p.bounce * 0.6)
+            : .spring(response: 0.34 / p.speed, dampingFraction: 0.95)
     }
 }
 
@@ -155,9 +174,10 @@ private struct Reveal: ViewModifier {
 }
 
 private extension View {
-    func reveal(_ order: Double, shown: Bool, reduceMotion: Bool) -> some View {
-        modifier(Reveal(hidden: !shown && !reduceMotion))
-            .animation(.spring(response: 0.38, dampingFraction: 0.85).delay(0.09 + order * 0.055), value: shown)
+    func reveal(_ order: Double, shown: Bool, speed: Double) -> some View {
+        modifier(Reveal(hidden: !shown))
+            .animation(.spring(response: 0.38 / speed, dampingFraction: 0.85).delay((0.09 + order * 0.055) / speed),
+                       value: shown)
     }
 }
 
@@ -184,11 +204,22 @@ struct Expanded: View {
     static let inset: CGFloat = 22
 
     @ObservedObject var media: Media
-    var reduceMotion: Bool
-    @LocalState private var shown = false
+    var prefs: Prefs
+    var tint: NSColor
+    var cascade: Bool
+    var openSettings: () -> Void
+    @LocalState private var appeared = false
+    private var shown: Bool { appeared || !cascade }
 
     var body: some View {
-        content.onAppear { shown = true }
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .overlay(alignment: .bottomTrailing) {
+                ControlButton(symbol: "gearshape.fill", label: "Definições", size: 13, side: 28, dim: true, action: openSettings)
+                    .padding(.trailing, 16).padding(.bottom, 31)
+                    .reveal(3, shown: shown, speed: prefs.speed)
+            }
+            .onAppear { appeared = true }
     }
 
     @ViewBuilder private var content: some View {
@@ -196,27 +227,38 @@ struct Expanded: View {
             VStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(track.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                    if !track.artist.isEmpty {
+                    if prefs.showArtist, !track.artist.isEmpty {
                         Text(track.artist).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
                     }
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, minHeight: Expanded.artwork, maxHeight: Expanded.artwork, alignment: .leading)
-                .padding(.leading, Expanded.artwork + 14).padding(.trailing, 32)
-                .reveal(0, shown: shown, reduceMotion: reduceMotion)
+                .padding(.leading, Expanded.artwork + 14).padding(.trailing, prefs.compactBars ? 32 : 0)
+                .reveal(0, shown: shown, speed: prefs.speed)
 
-                Progress(track: track, tint: Color(nsColor: media.tint), seek: media.seek)
-                    .reveal(1, shown: shown, reduceMotion: reduceMotion)
+                if prefs.showProgress {
+                    Progress(track: track, tint: Color(nsColor: tint), seek: media.seek)
+                        .reveal(1, shown: shown, speed: prefs.speed)
+                }
 
                 HStack(spacing: 18) {
-                    ControlButton(symbol: "backward.fill", label: "Anterior", action: media.previous)
-                    ControlButton(symbol: "gobackward.10", label: "Recuar 10 segundos") { media.skip(-10) }
+                    let skip = prefs.skipSeconds
+                    if prefs.showTrackButtons {
+                        ControlButton(symbol: "backward.fill", label: "Anterior", action: media.previous)
+                    }
+                    if prefs.showSkipButtons {
+                        ControlButton(symbol: "gobackward.\(skip)", label: "Recuar \(skip) segundos") { media.skip(-Double(skip)) }
+                    }
                     ControlButton(symbol: track.playing ? "pause.fill" : "play.fill",
                                   label: track.playing ? "Pausa" : "Reproduzir", size: 22, action: media.toggle)
-                    ControlButton(symbol: "goforward.10", label: "Avançar 10 segundos") { media.skip(10) }
-                    ControlButton(symbol: "forward.fill", label: "Seguinte", action: media.next)
+                    if prefs.showSkipButtons {
+                        ControlButton(symbol: "goforward.\(skip)", label: "Avançar \(skip) segundos") { media.skip(Double(skip)) }
+                    }
+                    if prefs.showTrackButtons {
+                        ControlButton(symbol: "forward.fill", label: "Seguinte", action: media.next)
+                    }
                 }
-                .reveal(2, shown: shown, reduceMotion: reduceMotion)
+                .reveal(2, shown: shown, speed: prefs.speed)
             }
             .padding(.horizontal, Expanded.inset)
         } else {
@@ -226,7 +268,7 @@ struct Expanded: View {
             }
             .foregroundStyle(.white.opacity(0.5))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .reveal(0, shown: shown, reduceMotion: reduceMotion)
+            .reveal(0, shown: shown, speed: prefs.speed)
         }
     }
 }
@@ -235,13 +277,15 @@ struct ControlButton: View {
     var symbol: String
     var label: String
     var size: CGFloat = 15
+    var side: CGFloat = 38
+    var dim = false
     var action: () -> Void
     @LocalState private var hover = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: size, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 38, height: 38)
+            Image(systemName: symbol).font(.system(size: size, weight: .semibold)).foregroundStyle(.white.opacity(dim && !hover ? 0.5 : 1))
+                .frame(width: side, height: side)
                 .background(Circle().fill(.white.opacity(hover ? 0.16 : 0)))
                 .contentShape(Circle())
         }

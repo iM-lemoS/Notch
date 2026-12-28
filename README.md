@@ -4,9 +4,11 @@ App pequena para macOS que põe no notch os controlos do que estiver a tocar (Sp
 Funciona em todos os ecrãs: nos que não têm notch aparece uma pílula no topo, ao centro.
 
 - **Fechado:** capa e barrinhas animadas (e o título, nos ecrãs sem notch).
-- **Rato por cima:** anterior, −10 s, play/pausa, +10 s, seguinte e barra de progresso. Clicar na capa abre a app de origem.
+- **Rato por cima:** anterior, recuar, play/pausa, avançar, seguinte e barra de progresso. Clicar na capa abre a app de origem.
 - **Ecrã inteiro num monitor sem notch:** a pílula esconde-se; encosta o rato ao topo, ao centro, para abrir.
-- **Ícone ♪ na barra de menus:** abrir ao iniciar sessão, sair.
+- **Definições:** roda dentada no painel aberto, ícone ♪ na barra de menus, ou abrir o Toca outra vez.
+  Dá para mudar ecrãs, abrir ao passar o rato ou ao clicar, tempos, velocidade e ressalto da animação,
+  tamanho, cor e que botões aparecem.
 
 No Spotify, avançar e recuar usa AppleScript: na primeira vez o macOS pede autorização para o Toca o controlar.
 
