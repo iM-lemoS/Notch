@@ -14,10 +14,10 @@ final class NotchPanel: NSPanel {
         isReleasedWhenClosed = false
         ignoresMouseEvents = true
         animationBehavior = .none
-        becomesKeyOnlyIfNeeded = true // não rouba o teclado à app em uso
+        becomesKeyOnlyIfNeeded = true // does not take the keyboard from the app in use
     }
     override var canBecomeKey: Bool { true }
-    // Sem isto o macOS empurra a janela para baixo da barra de menus.
+    // Without this, macOS pushes the window below the menu bar.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
@@ -25,28 +25,27 @@ final class FirstMouseHostingView<V: View>: NSHostingView<V> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// Um notch num ecrã.
+/// The notch on one display.
 final class NotchController {
     let displayID: CGDirectDisplayID
     private let panel = NotchPanel()
     private let state: NotchState
-    private let media: Media
-    private let settings: Settings
+    private let hub: Hub
+    private var settings: Settings { hub.settings }
     private var frame: NSRect
     private var pendingOpen: DispatchWorkItem?
     private var watchTimer: Timer?
     private var outsideSince: Date?
     private var holdUntil = Date.distantPast
+    private var openedByDrag = false
+    private var swipe: CGFloat = 0
 
-    init(screen: NSScreen, displayID: CGDirectDisplayID, media: Media, settings: Settings,
-         openSettings: @escaping () -> Void) {
+    init(screen: NSScreen, displayID: CGDirectDisplayID, hub: Hub) {
         self.displayID = displayID
-        self.media = media
-        self.settings = settings
+        self.hub = hub
         frame = screen.frame
         state = NotchState(metrics: NotchController.metrics(for: screen))
-        let view = FirstMouseHostingView(rootView: NotchView(state: state, media: media, settings: settings,
-                                                            openSettings: openSettings))
+        let view = FirstMouseHostingView(rootView: NotchView(hub: hub, state: state))
         view.sizingOptions = []
         view.safeAreaRegions = []
         panel.contentView = view
@@ -58,6 +57,7 @@ final class NotchController {
         frame = screen.frame
         let metrics = NotchController.metrics(for: screen)
         if metrics != state.metrics { state.metrics = metrics }
+        if !settings.prefs.tabs.contains(state.tab) { state.tab = .music }
         let size = metrics.canvas(settings.prefs)
         panel.setFrame(NSRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height,
                               width: size.width, height: size.height), display: true)
@@ -78,15 +78,15 @@ final class NotchController {
         return Metrics(hasNotch: false, notchWidth: 0, barHeight: (20...40).contains(menuBar) ? menuBar : 26)
     }
 
-    /// Zona que abre (ou mantém aberto) o painel.
+    /// Area that opens (or keeps open) the panel.
     private func hotRect() -> NSRect {
         let prefs = settings.prefs
         var size = state.expanded ? state.metrics.expandedSize(prefs)
-            : state.compactSize(active: NotchState.isActive(media.track, prefs), prefs)
+            : state.compactSize(hub.live, prefs)
         if state.expanded { size.width += 16; size.height += 10 }
-        // Escondido: basta encostar o rato ao topo, ao centro.
+        // Hidden: touching the top center with the pointer is enough.
         if size.width == 0 { size = CGSize(width: 220, height: 2) }
-        // +1: o rato encostado ao topo fica exatamente em maxY.
+        // +1: a pointer against the top edge sits exactly at maxY.
         return NSRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height, width: size.width, height: size.height + 1)
     }
 
@@ -98,12 +98,12 @@ final class NotchController {
             return
         }
         if settings.prefs.trigger == .click {
-            // Passa a receber cliques enquanto o rato estiver em cima; ver `clicked`.
+            // Accept clicks while the pointer is over the notch; see `clicked`.
             if panel.ignoresMouseEvents { panel.ignoresMouseEvents = false; watch() }
             return
         }
         guard pendingOpen == nil else { return }
-        // Pequena espera para não abrir quando o rato só está de passagem.
+        // Short wait, so it does not open when the pointer is just passing by.
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.pendingOpen = nil
@@ -113,26 +113,70 @@ final class NotchController {
         DispatchQueue.main.asyncAfter(deadline: .now() + settings.prefs.openDelay, execute: work)
     }
 
-    /// Clique no notch fechado. Devolve true se o clique era para abrir.
+    /// Click on the closed notch. Returns true if the click was meant to open it.
     func clicked(in window: NSWindow?) -> Bool {
         guard window === panel, !state.expanded, hotRect().contains(NSEvent.mouseLocation) else { return false }
         open()
         return true
     }
 
-    /// Abre durante uns instantes, para experimentar as definições.
+    /// Opens for a moment, to try out the settings.
     func preview() {
         holdUntil = Date().addingTimeInterval(1.6)
         state.expanded ? watch() : open()
     }
 
+    /// Files are being dragged: near the notch, opens the area to drop them.
+    func filesDragged(at point: NSPoint) {
+        guard settings.prefs.showShelf, settings.prefs.openOnDrag else { return }
+        if !state.expanded {
+            guard hotRect().insetBy(dx: -50, dy: -30).contains(point) else { return }
+            open()
+            openedByDrag = true
+        }
+        guard hotRect().contains(point), !state.dragging else { return }
+        state.tab = .shelf
+        state.dragging = true
+    }
+
+    func dragEnded() {
+        openedByDrag = false
+        guard state.dragging else { return }
+        // Gives the drop time to reach the zones before they disappear.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.state.dragging = false }
+    }
+
+    /// Horizontal two-finger swipe: switches tab or track, once per gesture.
+    func scrolled(_ event: NSEvent) {
+        guard event.window === panel, state.expanded else { return }
+        if event.phase == .began { swipe = 0 }
+        guard event.phase == .changed, swipe.isFinite, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else { return }
+        swipe += event.scrollingDeltaX
+        guard abs(swipe) > 45 else { return }
+        swiped(forward: swipe < 0)
+        swipe = .infinity // already counted; wait for the next gesture
+    }
+
+    func swiped(forward: Bool) {
+        switch settings.prefs.swipe {
+        case .off: break
+        case .tracks: forward ? hub.media.next() : hub.media.previous()
+        case .tabs:
+            let tabs = settings.prefs.tabs
+            let i = (tabs.firstIndex(of: state.tab) ?? 0) + (forward ? 1 : -1)
+            if tabs.indices.contains(i) { state.tab = tabs[i] }
+        }
+    }
+
     private func open() {
+        if hub.media.track != nil { state.tab = .music }
+        if settings.prefs.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
         state.expanded = true
         panel.ignoresMouseEvents = false
         watch()
     }
 
-    /// Vigia o rato enquanto o painel aceita cliques, para saber quando ele sai.
+    /// Watches the pointer while the panel accepts clicks, to know when it leaves.
     private func watch() {
         outsideSince = nil
         watchTimer?.invalidate()
@@ -143,7 +187,7 @@ final class NotchController {
 
     private func checkMouse() {
         if hotRect().contains(NSEvent.mouseLocation) || Date() < holdUntil
-            || (state.expanded && NSEvent.pressedMouseButtons != 0) {
+            || (state.expanded && !openedByDrag && NSEvent.pressedMouseButtons != 0) {
             outsideSince = nil
             return
         }
@@ -154,6 +198,8 @@ final class NotchController {
         watchTimer = nil
         panel.ignoresMouseEvents = true
         state.expanded = false
+        state.dragging = false
+        openedByDrag = false
     }
 
     func updateFullscreen(windows: [CGRect]) {
@@ -164,8 +210,9 @@ final class NotchController {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let media = Media()
-    private let settings = Settings()
+    private let hub = Hub()
+    private var settings: Settings { hub.settings }
+    private var dragCount = 0
     private var settingsWindow: NSWindow?
     private var settingsObserver: AnyCancellable?
     private var notches: [CGDirectDisplayID: NotchController] = [:]
@@ -175,11 +222,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN)
         setupMenu()
+        hub.openSettings = { [weak self] in self?.openSettings() }
+        connectNotices()
         syncScreens()
-        media.start()
+        hub.media.start()
+        hub.battery.start()
+        hub.audio.start()
         settingsObserver = settings.$prefs.dropFirst().removeDuplicates().receive(on: DispatchQueue.main)
             .sink { [weak self] prefs in
                 self?.statusItem.isVisible = prefs.menuBarIcon
+                self?.buildMenus()
                 self?.syncScreens()
             }
 
@@ -197,19 +249,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let m = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] e in self?.mouseMoved(); return e }) {
             monitors.append(m)
         }
+        // Drag in another app: the drag pasteboard changes when a real drag starts.
+        let drags: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: drags, handler: { [weak self] e in self?.dragEvent(e.type) }) {
+            monitors.append(m)
+        }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] e in
+            self?.notches.values.forEach { $0.scrolled(e) }
+            return e
+        }) { monitors.append(m) }
         if let m = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] e in
             let opened = self?.notches.values.contains { $0.clicked(in: e.window) } ?? false
             return opened ? nil : e
         }) { monitors.append(m) }
     }
 
-    /// Abrir a app outra vez (Finder, Spotlight) mostra as definições.
+    /// Opening the app again (Finder, Spotlight) shows the settings.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         openSettings()
         return false
     }
 
-    func applicationWillTerminate(_ notification: Notification) { media.stop() }
+    func applicationWillTerminate(_ notification: Notification) { hub.media.stop() }
+
+    private func dragEvent(_ type: NSEvent.EventType) {
+        let pasteboard = NSPasteboard(name: .drag)
+        switch type {
+        case .leftMouseDown: dragCount = pasteboard.changeCount
+        case .leftMouseUp: notches.values.forEach { $0.dragEnded() }
+        default:
+            guard pasteboard.changeCount != dragCount, pasteboard.types?.contains(.fileURL) == true else { return }
+            let point = NSEvent.mouseLocation
+            notches.values.forEach { $0.filesDragged(at: point) }
+        }
+    }
+
+    private func connectNotices() {
+        hub.countdown.finished = { [hub] in
+            if hub.settings.prefs.timerSound { NSSound(named: "Glass")?.play() }
+            hub.notices.show(Notice(symbol: "timer", title: L("O tempo acabou", "Time's up"), value: L("Fim", "Done")), for: 8)
+        }
+        hub.battery.changed = { [hub] old, new in
+            guard hub.settings.prefs.batteryNotices else { return }
+            if new.plugged != old.plugged {
+                hub.notices.show(Notice(symbol: new.plugged ? "bolt.fill" : "battery.75percent",
+                                        title: new.plugged ? L("Carregador ligado", "Charger connected") : L("Na bateria", "On battery"), value: "\(new.percent)%"), for: 3)
+            } else if !new.plugged, let limit = [20, 10, 5].first(where: { old.percent > $0 && new.percent <= $0 }) {
+                hub.notices.show(Notice(symbol: "battery.25percent", title: L("Bateria fraca", "Low battery"), value: "\(min(limit, new.percent))%",
+                                        warning: true), for: 6)
+            }
+        }
+        hub.audio.volumeChanged = { [hub] volume in
+            guard hub.settings.prefs.volumeNotices else { return }
+            hub.notices.show(Notice(symbol: Audio.symbol(volume), title: "Volume", value: "\(Int((volume * 100).rounded()))%"), for: 1.5)
+        }
+    }
 
     private func mouseMoved() {
         let point = NSEvent.mouseLocation
@@ -228,8 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             current.insert(id)
             if let notch = notches[id] { notch.update(screen: screen) }
-            else { notches[id] = NotchController(screen: screen, displayID: id, media: media, settings: settings,
-                                                 openSettings: { [weak self] in self?.openSettings() }) }
+            else { notches[id] = NotchController(screen: screen, displayID: id, hub: hub) }
         }
         for (id, notch) in notches where !current.contains(id) {
             notch.close()
@@ -255,26 +348,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notches.values.forEach { $0.updateFullscreen(windows: windows) }
     }
 
-    // MARK: Menu e definições
+    // MARK: Menu and settings
 
     private func setupMenu() {
-        func items() -> [NSMenuItem] {
-            let prefs = NSMenuItem(title: "Definições…", action: #selector(openSettings), keyEquivalent: ",")
-            prefs.target = self
-            return [prefs, .separator(),
-                    NSMenuItem(title: "Sair do Toca", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")]
-        }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "music.note", accessibilityDescription: "Toca")
+        statusItem.button?.image = NSImage(systemSymbolName: "music.note", accessibilityDescription: "Notch")
         statusItem.isVisible = settings.prefs.menuBarIcon
+        buildMenus()
+    }
+
+    private var menuLanguage: Bool?
+
+    /// Rebuilds the menus when the language changes.
+    private func buildMenus() {
+        guard menuLanguage != Language.isPortuguese else { return }
+        menuLanguage = Language.isPortuguese
+        settingsWindow?.title = L("Definições do Notch", "Notch Settings")
+        func items() -> [NSMenuItem] {
+            let prefs = NSMenuItem(title: L("Definições…", "Settings…"), action: #selector(openSettings), keyEquivalent: ",")
+            prefs.target = self
+            return [prefs, .separator(), NSMenuItem(title: L("Sair do Notch", "Quit Notch"),
+                                                    action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")]
+        }
         let menu = NSMenu()
         items().forEach(menu.addItem)
         statusItem.menu = menu
 
-        // Menu principal: só para os atalhos (⌘W, ⌘Q) funcionarem na janela das definições.
+        // Main menu: only so the shortcuts (⌘W, ⌘Q) work in the settings window.
         let main = NSMenu(), appItem = NSMenuItem(), appMenu = NSMenu()
         items().forEach(appMenu.addItem)
-        appMenu.addItem(NSMenuItem(title: "Fechar", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        appMenu.addItem(NSMenuItem(title: L("Fechar", "Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
         appItem.submenu = appMenu
         main.addItem(appItem)
         NSApp.mainMenu = main
@@ -284,7 +387,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if settingsWindow == nil {
             let view = SettingsView(settings: settings) { [weak self] in self?.notches.values.forEach { $0.preview() } }
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-            window.title = "Definições do Toca"
+            window.title = L("Definições do Notch", "Notch Settings")
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
             window.center()

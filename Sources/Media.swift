@@ -20,11 +20,13 @@ struct Track: Equatable {
     }
 }
 
-/// Fala com o helper (ver Helper/TocaHelper.m) e publica o que está a tocar.
+/// Talks to the helper (see Helper/NotchHelper.m) and publishes what is playing.
 final class Media: ObservableObject {
     @Published private(set) var track: Track?
     @Published private(set) var artwork: NSImage?
     @Published private(set) var tint = Media.defaultTint
+    /// Cover shrunk to a few pixels: scaled up, it is a blurred backdrop at no cost.
+    @Published private(set) var backdrop: NSImage?
 
     static let defaultTint = NSColor(srgbRed: 0.45, green: 0.85, blue: 0.75, alpha: 1)
 
@@ -35,16 +37,16 @@ final class Media: ObservableObject {
     private var stopping = false
 
     func start() {
-        guard let library = Bundle.main.path(forResource: "TocaHelper", ofType: "dylib") else {
-            NSLog("Toca: helper em falta no bundle")
+        guard let library = Bundle.main.path(forResource: "NotchHelper", ofType: "dylib") else {
+            NSLog("Notch: helper missing from the bundle")
             return
         }
         let script = """
         use DynaLoader;
         my $l = DynaLoader::dl_load_file($ARGV[0], 0) or die DynaLoader::dl_error();
-        my $s = DynaLoader::dl_find_symbol($l, "toca_run") or die "toca_run";
-        DynaLoader::dl_install_xsub("main::toca_run", $s);
-        &main::toca_run();
+        my $s = DynaLoader::dl_find_symbol($l, "notch_run") or die "notch_run";
+        DynaLoader::dl_install_xsub("main::notch_run", $s);
+        &main::notch_run();
         """
         let p = Process(), stdin = Pipe(), stdout = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
@@ -66,7 +68,7 @@ final class Media: ObservableObject {
             process = p
             input = stdin.fileHandleForWriting
         } catch {
-            NSLog("Toca: não consegui iniciar o helper: \(error)")
+            NSLog("Notch: could not start the helper: \(error)")
             helperDied()
         }
     }
@@ -86,7 +88,7 @@ final class Media: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.start() }
     }
 
-    // MARK: Comandos
+    // MARK: Commands
 
     func toggle() { send("toggle") }
     func next() { send("next") }
@@ -101,8 +103,8 @@ final class Media: ObservableObject {
         if t.bundle == "com.spotify.client" { seekSpotify(to: target) } else { send("seek \(target)") }
     }
 
-    /// O Spotify ignora o "seek" do sistema, mas aceita-o por AppleScript.
-    /// Na primeira vez o macOS pede autorização para o Toca controlar o Spotify.
+    /// Spotify ignores the system "seek" but accepts it through AppleScript.
+    /// The first time, macOS asks for permission to let Notch control Spotify.
     private func seekSpotify(to seconds: Double) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
@@ -128,7 +130,7 @@ final class Media: ObservableObject {
         try? input?.write(contentsOf: Data((command + "\n").utf8))
     }
 
-    // MARK: Dados
+    // MARK: Data
 
     private func receive(_ data: Data) {
         buffer.append(data)
@@ -146,6 +148,7 @@ final class Media: ObservableObject {
         if let base64 = json["artwork"] as? String {
             artwork = Data(base64Encoded: base64).flatMap { $0.isEmpty ? nil : NSImage(data: $0) }
             tint = artwork.flatMap(Media.accent) ?? Media.defaultTint
+            backdrop = artwork.flatMap(Media.shrink)
         }
         let title = json["title"] as? String ?? ""
         guard !title.isEmpty else { track = nil; return }
@@ -160,7 +163,18 @@ final class Media: ObservableObject {
         if new != track { track = new }
     }
 
-    /// Cor média da capa, avivada para se ler bem sobre preto.
+    private static func shrink(_ image: NSImage) -> NSImage? {
+        let side = 8
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return ctx.makeImage().map { NSImage(cgImage: $0, size: NSSize(width: side, height: side)) }
+    }
+
+    /// Average cover color, brightened to read well on black.
     private static func accent(_ image: NSImage) -> NSColor? {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
@@ -178,7 +192,7 @@ final class Media: ObservableObject {
         var r = 0.0, g = 0.0, b = 0.0, total = 0.0
         for i in stride(from: 0, to: px.count, by: 4) {
             let c = [Double(px[i]) / 255, Double(px[i + 1]) / 255, Double(px[i + 2]) / 255]
-            let weight = (c.max()! - c.min()!) + 0.02 // cores vivas contam mais
+            let weight = (c.max()! - c.min()!) + 0.02 // vivid colors count more
             r += c[0] * weight; g += c[1] * weight; b += c[2] * weight; total += weight
         }
         let mean = NSColor(srgbRed: r / total, green: g / total, blue: b / total, alpha: 1)

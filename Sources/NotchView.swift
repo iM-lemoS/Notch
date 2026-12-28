@@ -1,27 +1,70 @@
 import AppKit
 import SwiftUI
 
-// No SDK 27 `@State` é um macro que só vem com o Xcode completo; o alias usa o
-// property wrapper diretamente e deixa compilar só com as Command Line Tools.
+// In SDK 27 `@State` is a macro that only ships with full Xcode; the alias uses the
+// property wrapper directly, so the Command Line Tools are enough to build.
 typealias LocalState = SwiftUI.State
 
-/// Medidas de um ecrã: com notch físico, ou com uma "pílula" simulada.
+enum Tab: String, CaseIterable {
+    case music, shelf, tools
+    var symbol: String { switch self { case .music: "music.note"; case .shelf: "tray.full.fill"; case .tools: "slider.horizontal.3" } }
+    var label: String { switch self { case .music: L("Música", "Music"); case .shelf: L("Ficheiros", "Files"); case .tools: L("Ferramentas", "Tools") } }
+}
+
+/// What there is to show in the closed notch.
+struct Live: Equatable {
+    var music = false
+    var timer = false
+    var notice: Notice?
+    /// Text on the right (countdown or notice), which needs more room than the bars.
+    var wide: Bool { timer || notice != nil }
+}
+
+/// Everything the app knows, shared by the notches on all displays.
+final class Hub {
+    let settings: Settings
+    let media = Media()
+    let shelf: Shelf
+    let countdown = Countdown()
+    let awake = Awake()
+    let battery = Battery()
+    let audio = Audio()
+    let notices = Notices()
+    var openSettings: () -> Void = {}
+
+    init(defaults: UserDefaults = .standard) {
+        settings = Settings(defaults: defaults)
+        shelf = Shelf(defaults: defaults)
+    }
+
+    var live: Live {
+        let p = settings.prefs
+        let music = media.track.map { $0.playing || !p.hideWhenPaused } ?? false
+        return Live(music: music, timer: countdown.active && p.compactTimer, notice: notices.current)
+    }
+}
+
+/// Measurements of a display: with a physical notch, or with a simulated "pill".
 struct Metrics: Equatable {
     var hasNotch: Bool
     var notchWidth: CGFloat
     var barHeight: CGFloat
 
-    var contentTop: CGFloat { (hasNotch ? barHeight : 10) + 8 }
+    /// Top strip of the panel, with the tabs and status on either side of the notch.
+    var header: CGFloat { hasNotch ? barHeight : 30 }
+    var contentTop: CGFloat { header + 8 }
 
-    /// Espaço entre a capa e as barrinhas: o notch físico ou o título.
-    func gap(_ p: Prefs) -> CGFloat { hasNotch ? notchWidth : p.compactTitle ? p.pillTitleWidth : 12 }
-    func wing(_ p: Prefs) -> CGFloat { p.compactArtwork || p.compactBars ? barHeight + 6 : hasNotch ? 0 : 10 }
-
-    func expandedSize(_ p: Prefs) -> CGSize {
-        CGSize(width: max(p.panelWidth, notchWidth + 120),
-               height: (hasNotch ? barHeight : 10) + 168 - (p.showProgress ? 0 : 26))
+    /// Space between the cover and the bars: the physical notch or the title.
+    func gap(_ p: Prefs, _ live: Live) -> CGFloat {
+        hasNotch ? notchWidth : p.compactTitle || live.wide ? p.pillTitleWidth : 12
     }
-    /// Tamanho da janela transparente: o painel mais folga para a sombra e o ressalto.
+    func wing(_ p: Prefs, _ live: Live) -> CGFloat {
+        live.wide ? max(barHeight + 6, 56) : p.compactArtwork || p.compactBars ? barHeight + 6 : hasNotch ? 0 : 10
+    }
+    func expandedSize(_ p: Prefs) -> CGSize {
+        CGSize(width: max(p.panelWidth, notchWidth + 190), height: header + 168 - (p.showProgress ? 0 : 26))
+    }
+    /// Size of the transparent window: the panel plus room for the shadow and bounce.
     func canvas(_ p: Prefs) -> CGSize {
         let size = expandedSize(p)
         return CGSize(width: size.width + 80, height: size.height + 50)
@@ -31,19 +74,18 @@ struct Metrics: Equatable {
 final class NotchState: ObservableObject {
     @Published var expanded = false
     @Published var fullscreen = false
+    @Published var tab = Tab.music
+    @Published var dragging = false // files are being dragged here
     @Published var metrics: Metrics
     init(metrics: Metrics) { self.metrics = metrics }
 
-    static func isActive(_ track: Track?, _ p: Prefs) -> Bool {
-        guard let track else { return false }
-        return track.playing || !p.hideWhenPaused
-    }
-
-    func compactSize(active: Bool, _ p: Prefs) -> CGSize {
-        let full = CGSize(width: metrics.gap(p) + metrics.wing(p) * 2, height: metrics.barHeight)
-        if metrics.hasNotch { return active ? full : CGSize(width: metrics.notchWidth, height: metrics.barHeight) }
-        let hasContent = p.compactArtwork || p.compactBars || p.compactTitle
-        return active && hasContent && !(fullscreen && p.hideInFullscreen) ? full : .zero
+    func compactSize(_ live: Live, _ p: Prefs) -> CGSize {
+        let full = CGSize(width: metrics.gap(p, live) + metrics.wing(p, live) * 2, height: metrics.barHeight)
+        if metrics.hasNotch {
+            return live.music || live.wide ? full : CGSize(width: metrics.notchWidth, height: metrics.barHeight)
+        }
+        let content = live.wide || (live.music && (p.compactArtwork || p.compactBars || p.compactTitle))
+        return content && !(fullscreen && p.hideInFullscreen) ? full : .zero
     }
 }
 
@@ -55,7 +97,7 @@ struct NotchShape: Shape {
         set { ear = newValue.first; radius = newValue.second }
     }
 
-    // As "orelhas" côncavas saem para fora do retângulo, encostadas ao topo do ecrã.
+    // The concave "ears" extend outside the rectangle, against the top of the screen.
     func path(in r: CGRect) -> Path {
         let rad = min(radius, r.height / 2, r.width / 2)
         let e = min(ear, r.height / 2)
@@ -73,35 +115,47 @@ struct NotchShape: Shape {
     }
 }
 
-/// Uma só hierarquia para os dois estados: a capa e as barrinhas viajam entre o notch e o
-/// painel, e o resto do conteúdo tem tamanho fixo e é revelado pela forma a crescer.
+/// One hierarchy for both states: the cover and the bars travel between the notch and the
+/// panel, while the rest has a fixed size and is revealed as the shape grows.
 struct NotchView: View {
+    let hub: Hub
     @ObservedObject var state: NotchState
-    @ObservedObject var media: Media
-    @ObservedObject var settings: Settings
-    var openSettings: () -> Void
+    @ObservedObject private var media: Media
+    @ObservedObject private var settings: Settings
+    @ObservedObject private var countdown: Countdown
+    @ObservedObject private var notices: Notices
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private struct Phase: Equatable { var open: Bool; var size: CGSize }
+    init(hub: Hub, state: NotchState) {
+        self.hub = hub
+        self.state = state
+        media = hub.media
+        settings = hub.settings
+        countdown = hub.countdown
+        notices = hub.notices
+    }
+
+    private struct Phase: Equatable { var open: Bool; var size: CGSize; var tab: Tab }
 
     var body: some View {
         let open = state.expanded
         let metrics = state.metrics
         let prefs = settings.prefs
-        let active = NotchState.isActive(media.track, prefs)
-        let wing = metrics.wing(prefs)
+        let live = hub.live
+        let gap = metrics.gap(prefs, live), wing = metrics.wing(prefs, live)
         let panel = metrics.expandedSize(prefs)
-        let compact = state.compactSize(active: active, prefs)
+        let compact = state.compactSize(live, prefs)
         let hidden = !open && compact.width == 0
         let tint = prefs.artworkTint ? media.tint : settings.tint
-        // Escondida, a pílula mantém a largura e recolhe para cima do ecrã.
-        let size = open ? panel
-            : hidden ? CGSize(width: metrics.gap(prefs) + wing * 2, height: 0) : compact
+        // When hidden, the pill keeps its width and retracts above the screen.
+        let size = open ? panel : hidden ? CGSize(width: gap + wing * 2, height: 0) : compact
         let shape = NotchShape(ear: open ? 10 : 5, radius: open ? prefs.cornerRadius : 10)
         let top = metrics.contentTop
+        let onMusic = open && state.tab == .music
+        let compactMusic = !open && !hidden && live.music
 
-        // Fundo e conteúdo são camadas sobre um retângulo com o tamanho exato, para que
-        // nada lá dentro o impeça de encolher até desaparecer.
+        // Background and content are layers over a rectangle of the exact size, so nothing
+        // inside can stop it from shrinking until it disappears.
         Color.clear
             .frame(width: size.width, height: size.height)
             .background {
@@ -109,54 +163,77 @@ struct NotchView: View {
                     .shadow(color: .black.opacity(open ? 0.45 : 0), radius: open ? 14 : 0, y: open ? 5 : 0)
             }
             .overlay {
+                Backdrop(style: prefs.background, strength: prefs.backgroundStrength, tint: Color(nsColor: tint),
+                         cover: media.track == nil ? nil : media.backdrop, header: metrics.header)
+                    .opacity(open ? 1 : 0)
+                    .clipShape(shape)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
                 Color.clear
                     .overlay(alignment: .top) {
                         if open {
-                            Expanded(media: media, prefs: prefs, tint: tint, cascade: prefs.cascade && !reduceMotion,
-                                     openSettings: openSettings)
-                                .padding(.top, top)
+                            Expanded(hub: hub, state: state, prefs: prefs, tint: tint, cascade: prefs.cascade && !reduceMotion)
+                                .id(prefs.language)
                                 .frame(width: panel.width, height: panel.height, alignment: .top)
                                 .transition(.asymmetric(insertion: .identity,
                                                         removal: .opacity.animation(.easeOut(duration: 0.1))))
-                        } else if let track = media.track, !metrics.hasNotch, !hidden, prefs.compactTitle {
-                            Text(track.title).font(.system(size: 11, weight: .medium)).lineLimit(1)
-                                .foregroundStyle(.white.opacity(0.9))
-                                .frame(width: metrics.gap(prefs), height: metrics.barHeight)
+                        } else if !hidden {
+                            CompactInfo(live: live, countdown: countdown, tint: Color(nsColor: tint),
+                                        title: metrics.hasNotch ? nil : compactTitle(live, prefs),
+                                        showSymbol: live.notice != nil || !live.music || !prefs.compactArtwork, gap: gap, wing: wing)
+                                .frame(height: metrics.barHeight)
                                 .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.14)),
                                                         removal: .opacity.animation(.easeOut(duration: 0.06))))
                         }
                     }
                     .clipShape(shape)
             }
+            .overlay {
+                if prefs.border {
+                    shape.stroke(LinearGradient(colors: [.clear, Color(nsColor: tint).opacity(0.7)], startPoint: .top, endPoint: .bottom),
+                                 lineWidth: 1)
+                        .opacity(open ? 1 : 0).allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .topLeading) {
                 if media.track != nil {
                     let side = open ? Expanded.artwork : metrics.barHeight - 12
-                    Button(action: media.openSource) { Artwork(image: media.artwork, side: side) }
-                        .buttonStyle(.plain).help("Abrir a app que está a tocar")
+                    Button(action: media.openSource) { Artwork(image: media.artwork, side: side, shape: prefs.artworkShape) }
+                        .buttonStyle(.plain).help(L("Abrir a app que está a tocar", "Open the app that is playing"))
+                        .shadow(color: Color(nsColor: tint).opacity(onMusic && prefs.artworkGlow ? 0.75 : 0), radius: onMusic ? 14 : 0)
                         .offset(x: open ? Expanded.inset : (wing - side) / 2,
                                 y: open ? top : hidden ? -metrics.barHeight : 6)
-                        .opacity(open || (active && !hidden && prefs.compactArtwork) ? 1 : 0)
+                        .opacity(onMusic || (compactMusic && prefs.compactArtwork && live.notice == nil) ? 1 : 0)
+                        .allowsHitTesting(onMusic)
                         .transition(.opacity)
                 }
             }
             .overlay(alignment: .topTrailing) {
                 if let track = media.track {
                     let bars = CGSize(width: 18, height: 15)
-                    Bars(playing: track.playing, color: tint)
+                    Bars(playing: track.playing, color: tint, style: prefs.barStyle)
                         .frame(width: bars.width, height: bars.height)
                         .offset(x: open ? -Expanded.inset : -(wing - bars.width) / 2,
                                 y: open ? top + (Expanded.artwork - bars.height) / 2
                                     : hidden ? -metrics.barHeight : (metrics.barHeight - bars.height) / 2)
-                        .opacity(prefs.compactBars && (open || (active && !hidden)) ? 1 : 0)
+                        .opacity(prefs.compactBars && (onMusic || (compactMusic && !live.wide)) ? 1 : 0)
+                        .allowsHitTesting(false)
                         .transition(.opacity)
                 }
             }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(motion(open: open, prefs), value: Phase(open: open, size: size))
-        .environment(\.colorScheme, .dark)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .animation(motion(open: open, prefs), value: Phase(open: open, size: size, tab: state.tab))
+            .environment(\.colorScheme, .dark)
     }
 
-    /// Abre com o ressalto escolhido; fecha mais depressa e quase sem ressalto.
+    private func compactTitle(_ live: Live, _ p: Prefs) -> String? {
+        if let notice = live.notice { return notice.title }
+        if live.music { return p.compactTitle ? media.track?.title : nil }
+        return live.timer ? L("Temporizador", "Timer") : nil
+    }
+
+    /// Opens with the chosen bounce; closes faster and with almost none.
     private func motion(open: Bool, _ p: Prefs) -> Animation {
         if reduceMotion { return .easeInOut(duration: 0.2) }
         return open ? .spring(response: 0.42 / p.speed, dampingFraction: 1 - p.bounce * 0.6)
@@ -164,8 +241,76 @@ struct NotchView: View {
     }
 }
 
-/// Entrada em sequência: cada linha desce e aparece um pouco depois da anterior.
-private struct Reveal: ViewModifier {
+/// Background of the open panel. The top strip stays black to blend with the notch.
+struct Backdrop: View {
+    var style: Prefs.Background
+    var strength: Double
+    var tint: Color
+    var cover: NSImage?
+    var header: CGFloat
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                switch style {
+                case .black: Color.clear
+                case .glow:
+                    RadialGradient(colors: [tint.opacity(0.7 * strength), .clear], center: .bottomLeading,
+                                   startRadius: 0, endRadius: geo.size.width * 0.75)
+                    RadialGradient(colors: [tint.opacity(0.35 * strength), .clear], center: .bottomTrailing,
+                                   startRadius: 0, endRadius: geo.size.width * 0.5)
+                case .cover:
+                    if let cover {
+                        Image(nsImage: cover).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+                            .frame(width: geo.size.width, height: geo.size.height).opacity(0.65 * strength)
+                    }
+                case .color:
+                    LinearGradient(colors: [.clear, tint.opacity(0.6 * strength)], startPoint: .top, endPoint: .bottom)
+                }
+                LinearGradient(stops: [.init(color: .black, location: 0),
+                                       .init(color: .black, location: min(header / max(geo.size.height, 1), 1) * 0.8),
+                                       .init(color: .clear, location: 0.75)], startPoint: .top, endPoint: .bottom)
+            }
+        }
+    }
+}
+
+/// Title, countdown and notices of the closed notch.
+struct CompactInfo: View {
+    var live: Live
+    @ObservedObject var countdown: Countdown
+    var tint: Color
+    var title: String?
+    var showSymbol: Bool
+    var gap: CGFloat
+    var wing: CGFloat
+
+    var body: some View {
+        let color = live.notice?.warning == true ? Color.orange : tint
+        HStack(spacing: 0) {
+            Group {
+                if live.wide, showSymbol {
+                    Image(systemName: live.notice?.symbol ?? "timer").font(.system(size: 13, weight: .semibold)).foregroundStyle(color)
+                } else { Color.clear }
+            }
+            .frame(width: wing)
+            Text(title ?? "").font(.system(size: 11, weight: .medium)).lineLimit(1).foregroundStyle(.white.opacity(0.9))
+                .frame(width: gap)
+            Group {
+                if let notice = live.notice {
+                    Text(notice.value)
+                } else if live.timer {
+                    TimelineView(.periodic(from: .now, by: 0.5)) { Text(Countdown.text(countdown.remaining(at: $0.date))) }
+                } else { Color.clear }
+            }
+            .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(color)
+            .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 4).frame(width: wing)
+        }
+    }
+}
+
+/// Sequenced entrance: each row drops in slightly after the previous one.
+struct Reveal: ViewModifier {
     var hidden: Bool
     func body(content: Content) -> some View {
         content.opacity(hidden ? 0 : 1).offset(y: hidden ? -10 : 0)
@@ -173,7 +318,7 @@ private struct Reveal: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func reveal(_ order: Double, shown: Bool, speed: Double) -> some View {
         modifier(Reveal(hidden: !shown))
             .animation(.spring(response: 0.38 / speed, dampingFraction: 0.85).delay((0.09 + order * 0.055) / speed),
@@ -184,6 +329,7 @@ private extension View {
 struct Artwork: View {
     var image: NSImage?
     var side: CGFloat
+    var shape = Prefs.ArtworkShape.rounded
     var body: some View {
         ZStack {
             if let image {
@@ -194,32 +340,57 @@ struct Artwork: View {
             }
         }
         .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: side * 0.2, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: side * (shape == .circle ? 0.5 : shape == .square ? 0.06 : 0.2),
+                                    style: shape == .circle ? .circular : .continuous))
     }
 }
 
-/// Conteúdo do painel aberto. A capa e as barrinhas são desenhadas pela NotchView.
+/// Content of the open panel. The cover and the bars are drawn by NotchView.
 struct Expanded: View {
     static let artwork: CGFloat = 60
     static let inset: CGFloat = 22
 
+    let hub: Hub
+    @ObservedObject var state: NotchState
     @ObservedObject var media: Media
     var prefs: Prefs
     var tint: NSColor
     var cascade: Bool
-    var openSettings: () -> Void
     @LocalState private var appeared = false
     private var shown: Bool { appeared || !cascade }
 
+    init(hub: Hub, state: NotchState, prefs: Prefs, tint: NSColor, cascade: Bool) {
+        self.hub = hub
+        self.state = state
+        media = hub.media
+        self.prefs = prefs
+        self.tint = tint
+        self.cascade = cascade
+    }
+
     var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .overlay(alignment: .bottomTrailing) {
-                ControlButton(symbol: "gearshape.fill", label: "Definições", size: 13, side: 28, dim: true, action: openSettings)
-                    .padding(.trailing, 16).padding(.bottom, 31)
-                    .reveal(3, shown: shown, speed: prefs.speed)
+        VStack(spacing: 8) {
+            Header(state: state, battery: hub.battery, awake: hub.awake, shelf: hub.shelf, prefs: prefs,
+                   tint: Color(nsColor: tint), openSettings: hub.openSettings)
+                .frame(height: state.metrics.header)
+                .reveal(0, shown: shown, speed: prefs.speed)
+            Group {
+                switch state.tab {
+                case .music: content
+                case .shelf:
+                    ShelfPanel(shelf: hub.shelf, dragging: state.dragging, tint: Color(nsColor: tint)) { state.dragging = false }
+                        .padding(.horizontal, 16).padding(.bottom, 16)
+                        .reveal(1, shown: shown, speed: prefs.speed)
+                case .tools:
+                    ToolsPanel(countdown: hub.countdown, audio: hub.audio, awake: hub.awake, tint: Color(nsColor: tint))
+                        .padding(.horizontal, 16).padding(.bottom, 16)
+                        .reveal(1, shown: shown, speed: prefs.speed)
+                }
             }
-            .onAppear { appeared = true }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .transition(.opacity)
+        }
+        .onAppear { appeared = true }
     }
 
     @ViewBuilder private var content: some View {
@@ -237,25 +408,25 @@ struct Expanded: View {
                 .reveal(0, shown: shown, speed: prefs.speed)
 
                 if prefs.showProgress {
-                    Progress(track: track, tint: Color(nsColor: tint), seek: media.seek)
+                    Progress(track: track, tint: Color(nsColor: tint), height: prefs.progressHeight, seek: media.seek)
                         .reveal(1, shown: shown, speed: prefs.speed)
                 }
 
                 HStack(spacing: 18) {
                     let skip = prefs.skipSeconds
                     if prefs.showTrackButtons {
-                        ControlButton(symbol: "backward.fill", label: "Anterior", action: media.previous)
+                        ControlButton(symbol: "backward.fill", label: L("Anterior", "Previous"), action: media.previous)
                     }
                     if prefs.showSkipButtons {
-                        ControlButton(symbol: "gobackward.\(skip)", label: "Recuar \(skip) segundos") { media.skip(-Double(skip)) }
+                        ControlButton(symbol: "gobackward.\(skip)", label: L("Recuar \(skip) segundos", "Back \(skip) seconds")) { media.skip(-Double(skip)) }
                     }
                     ControlButton(symbol: track.playing ? "pause.fill" : "play.fill",
-                                  label: track.playing ? "Pausa" : "Reproduzir", size: 22, action: media.toggle)
+                                  label: track.playing ? L("Pausa", "Pause") : L("Reproduzir", "Play"), size: 22, action: media.toggle)
                     if prefs.showSkipButtons {
-                        ControlButton(symbol: "goforward.\(skip)", label: "Avançar \(skip) segundos") { media.skip(Double(skip)) }
+                        ControlButton(symbol: "goforward.\(skip)", label: L("Avançar \(skip) segundos", "Forward \(skip) seconds")) { media.skip(Double(skip)) }
                     }
                     if prefs.showTrackButtons {
-                        ControlButton(symbol: "forward.fill", label: "Seguinte", action: media.next)
+                        ControlButton(symbol: "forward.fill", label: L("Seguinte", "Next"), action: media.next)
                     }
                 }
                 .reveal(2, shown: shown, speed: prefs.speed)
@@ -264,12 +435,77 @@ struct Expanded: View {
         } else {
             VStack(spacing: 8) {
                 Image(systemName: "music.note").font(.system(size: 24))
-                Text("Nada a tocar").font(.system(size: 13, weight: .medium))
+                Text(L("Nada a tocar", "Nothing playing")).font(.system(size: 13, weight: .medium))
             }
             .foregroundStyle(.white.opacity(0.5))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .reveal(0, shown: shown, speed: prefs.speed)
         }
+    }
+}
+
+/// Tabs to the left of the notch; battery and settings to the right.
+private struct Header: View {
+    @ObservedObject var state: NotchState
+    @ObservedObject var battery: Battery
+    @ObservedObject var awake: Awake
+    @ObservedObject var shelf: Shelf
+    var prefs: Prefs
+    var tint: Color
+    var openSettings: () -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            if prefs.tabs.count > 1 {
+                ForEach(prefs.tabs, id: \.self) { tab in
+                    TabButton(tab: tab, selected: state.tab == tab, badge: tab == .shelf ? shelf.files.count : 0, tint: tint) {
+                        state.tab = tab
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            if awake.on {
+                Image(systemName: "cup.and.saucer.fill").font(.system(size: 10)).foregroundStyle(tint).help(L("O ecrã não adormece", "The display stays awake"))
+            }
+            if prefs.showBattery, let status = battery.status {
+                HStack(spacing: 2) {
+                    if status.plugged { Image(systemName: "bolt.fill").font(.system(size: 8)) }
+                    Text("\(status.percent)%")
+                }
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .foregroundStyle(status.percent <= 20 && !status.plugged ? .orange : .white.opacity(0.55))
+                .fixedSize()
+            }
+            ControlButton(symbol: "gearshape.fill", label: L("Definições", "Settings"), size: 12, side: 26, dim: true, action: openSettings)
+        }
+        .padding(.horizontal, 12)
+    }
+}
+
+private struct TabButton: View {
+    var tab: Tab
+    var selected: Bool
+    var badge: Int
+    var tint: Color
+    var action: () -> Void
+    @LocalState private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: tab.symbol).font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(selected ? tint : .white.opacity(hover ? 0.9 : 0.5))
+                .frame(width: 27, height: 22)
+                .background(Capsule().fill(.white.opacity(selected ? 0.14 : hover ? 0.08 : 0)))
+                .overlay(alignment: .topTrailing) {
+                    if badge > 0 {
+                        Text("\(badge)").font(.system(size: 7, weight: .bold)).foregroundStyle(.black)
+                            .frame(minWidth: 11, minHeight: 11).background(Capsule().fill(tint))
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hover = $0 }
+        .help(tab.label).accessibilityLabel(tab.label).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -295,36 +531,61 @@ struct ControlButton: View {
     }
 }
 
+/// Draggable bar, used for progress and volume.
+struct TrackBar: View {
+    var fraction: Double
+    var tint: Color
+    var height: CGFloat
+    var live = false                     // applies while dragging instead of only at the end
+    var moved: (Double?) -> Void = { _ in }
+    var set: (Double) -> Void
+    @LocalState private var drag: Double?
+    @LocalState private var hover = false
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.18))
+                Capsule().fill(tint).frame(width: max(0, geo.size.width * min(max(drag ?? fraction, 0), 1)))
+            }
+            .frame(height: height + (drag != nil ? 3 : hover ? 1.5 : 0))
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onHover { hover = $0 }
+            .animation(.easeOut(duration: 0.15), value: hover)
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged {
+                    let f = min(max($0.location.x / geo.size.width, 0), 1)
+                    drag = f
+                    moved(f)
+                    if live { set(f) }
+                }
+                .onEnded { _ in
+                    if let f = drag { set(f) }
+                    drag = nil
+                    moved(nil)
+                })
+        }
+        .frame(height: 16)
+    }
+}
+
 struct Progress: View {
     var track: Track
     var tint: Color
+    var height: CGFloat
     var seek: (Double) -> Void
     @LocalState private var drag: Double?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { context in
             let position = drag.map { $0 * track.duration } ?? track.position(at: context.date)
-            let fraction = track.duration > 0 ? position / track.duration : 0
             HStack(spacing: 8) {
                 Text(clock(position)).frame(width: 46, alignment: .trailing)
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.18))
-                        Capsule().fill(tint).frame(width: max(0, geo.size.width * fraction))
-                    }
-                    .frame(height: drag == nil ? 5 : 8)
-                    .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { drag = min(max($0.location.x / geo.size.width, 0), 1) }
-                        .onEnded { _ in
-                            if let d = drag { seek(d * track.duration) }
-                            drag = nil
-                        })
+                TrackBar(fraction: track.duration > 0 ? position / track.duration : 0, tint: tint, height: height,
+                         moved: { drag = $0 }, set: { seek($0 * track.duration) })
                     .allowsHitTesting(track.duration > 0)
-                }
-                .frame(height: 16)
-                Text(track.duration > 0 ? clock(track.duration) : "direto").frame(width: 46, alignment: .leading)
+                Text(track.duration > 0 ? clock(track.duration) : L("direto", "live")).frame(width: 46, alignment: .leading)
             }
             .font(.system(size: 10, weight: .medium).monospacedDigit())
             .foregroundStyle(.white.opacity(0.55))
@@ -338,17 +599,19 @@ struct Progress: View {
     }
 }
 
-/// Barrinhas animadas pelo Core Animation, para não gastar CPU na app.
+/// Bars animated by Core Animation, so the app itself uses no CPU.
 struct Bars: NSViewRepresentable {
     var playing: Bool
     var color: NSColor
+    var style = Prefs.BarStyle.bars
     func makeNSView(context: Context) -> BarsView { BarsView() }
-    func updateNSView(_ view: BarsView, context: Context) { view.update(playing: playing, color: color) }
+    func updateNSView(_ view: BarsView, context: Context) { view.update(playing: playing, color: color, style: style) }
 }
 
 final class BarsView: NSView {
     private let bars = (0..<4).map { _ in CALayer() }
     private var playing = false
+    private var style = Prefs.BarStyle.bars
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -357,10 +620,12 @@ final class BarsView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(playing: Bool, color: NSColor) {
+    func update(playing: Bool, color: NSColor, style: Prefs.BarStyle) {
         bars.forEach { $0.backgroundColor = color.withAlphaComponent(playing ? 1 : 0.5).cgColor }
-        guard playing != self.playing else { return }
+        guard playing != self.playing || style != self.style else { return }
         self.playing = playing
+        self.style = style
+        needsLayout = true
         animate()
     }
 
@@ -370,9 +635,13 @@ final class BarsView: NSView {
         CATransaction.setDisableActions(true)
         let slot = bounds.width / CGFloat(bars.count)
         for (i, bar) in bars.enumerated() {
-            bar.bounds = CGRect(x: 0, y: 0, width: slot * 0.6, height: bounds.height)
-            bar.position = CGPoint(x: slot * (CGFloat(i) + 0.5), y: bounds.midY)
-            bar.cornerRadius = slot * 0.3
+            // Dots: pulsing circles. Equalizer: bars resting on the bottom.
+            let floor = style == .equalizer
+            bar.anchorPoint = CGPoint(x: 0.5, y: floor ? 0 : 0.5)
+            bar.bounds = CGRect(x: 0, y: 0, width: slot * (style == .dots ? 0.8 : 0.6),
+                                height: style == .dots ? slot * 0.8 : bounds.height)
+            bar.position = CGPoint(x: slot * (CGFloat(i) + 0.5), y: floor ? 0 : bounds.midY)
+            bar.cornerRadius = slot * (style == .dots ? 0.4 : style == .equalizer ? 0.1 : 0.3)
         }
         CATransaction.commit()
     }
@@ -387,9 +656,10 @@ final class BarsView: NSView {
                                     [0.5, 1, 0.3, 0.7, 0.5], [0.7, 0.4, 0.95, 0.3, 0.7]]
         for (i, bar) in bars.enumerated() {
             bar.removeAnimation(forKey: "bounce")
-            bar.transform = CATransform3DMakeScale(1, 0.25, 1)
+            let dots = style == .dots
+            bar.transform = dots ? CATransform3DMakeScale(0.6, 0.6, 1) : CATransform3DMakeScale(1, 0.25, 1)
             guard playing, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { continue }
-            let a = CAKeyframeAnimation(keyPath: "transform.scale.y")
+            let a = CAKeyframeAnimation(keyPath: dots ? "transform.scale" : "transform.scale.y")
             a.values = patterns[i]
             a.duration = 1.1 + Double(i) * 0.17
             a.repeatCount = .infinity

@@ -1,5 +1,5 @@
-// Carregado por /usr/bin/perl: desde o macOS 15.4 só processos da Apple podem ler
-// o "Now Playing" do sistema. Escreve um JSON por linha no stdout e lê comandos do stdin.
+// Loaded by /usr/bin/perl: since macOS 15.4 only Apple processes can read the
+// system's Now Playing. Writes one JSON object per line to stdout and reads commands from stdin.
 #import <Foundation/Foundation.h>
 #import <dlfcn.h>
 
@@ -69,7 +69,7 @@ static void fetch(void) {
 }
 
 static void scheduleFetch(void) {
-    // A capa chega muitas vezes depois do título, por isso volta a ler um pouco mais tarde.
+    // The cover often arrives after the title, so read again a little later.
     for (NSNumber *delay in @[@0.05, @0.6, @2.0]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ fetch(); });
@@ -83,15 +83,15 @@ static void handle(NSString *line) {
     else if ([cmd isEqualToString:@"next"]) MRSendCommand(4, NULL);
     else if ([cmd isEqualToString:@"previous"]) MRSendCommand(5, NULL);
     else if ([cmd isEqualToString:@"seek"] && parts.count > 1) MRSetElapsed(parts[1].doubleValue);
-    scheduleFetch(); // "refresh" só faz isto
-    // Se o comando foi ignorado, repete o estado real para a app corrigir a posição.
+    scheduleFetch(); // "refresh" does only this
+    // If the command was ignored, repeat the real state so the app corrects the position.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         lastLine = nil;
         fetch();
     });
 }
 
-__attribute__((visibility("default"))) void toca_run(void) {
+__attribute__((visibility("default"))) void notch_run(void) {
     void *mr = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW);
     if (!mr) exit(2);
     MRGetInfo = dlsym(mr, "MRMediaRemoteGetNowPlayingInfo");
@@ -119,7 +119,7 @@ __attribute__((visibility("default"))) void toca_run(void) {
             NSString *line = [@(buffer) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             dispatch_async(dispatch_get_main_queue(), ^{ handle(line); });
         }
-        exit(0); // a app fechou
+        exit(0); // the app quit
     }];
 
     fetch();

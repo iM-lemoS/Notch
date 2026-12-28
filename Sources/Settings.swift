@@ -5,20 +5,27 @@ import SwiftUI
 struct Prefs: Codable, Equatable {
     enum Screens: String, Codable, CaseIterable { case all, builtIn, external }
     enum Trigger: String, Codable, CaseIterable { case hover, click }
+    enum Swipe: String, Codable, CaseIterable { case tabs, tracks, off }
+    enum Background: String, Codable, CaseIterable { case black, glow, cover, color }
+    enum BarStyle: String, Codable, CaseIterable { case bars, equalizer, dots }
+    enum ArtworkShape: String, Codable, CaseIterable { case rounded, square, circle }
 
-    // Geral
+    // General
+    var language = Language.system
     var screens = Screens.all
     var menuBarIcon = true
     var hideInFullscreen = true
     var hideWhenPaused = false
-    // Abrir e fechar
+    // Open and close
     var trigger = Trigger.hover
     var openDelay = 0.15
     var closeDelay = 0.25
     var speed = 1.0
     var bounce = 0.4
     var cascade = true
-    // Aspeto
+    var swipe = Swipe.tabs
+    var haptics = true
+    // Look
     var compactArtwork = true
     var compactBars = true
     var compactTitle = true
@@ -27,17 +34,47 @@ struct Prefs: Codable, Equatable {
     var cornerRadius = 28.0
     var artworkTint = true
     var tint = [0.45, 0.85, 0.75]
-    // Controlos
+    var background = Background.glow
+    var backgroundStrength = 0.6
+    var barStyle = BarStyle.bars
+    var artworkShape = ArtworkShape.rounded
+    var artworkGlow = true
+    var border = false
+    var progressHeight = 5.0
+    // Music
     var showArtist = true
     var showProgress = true
     var showTrackButtons = true
     var showSkipButtons = true
     var skipSeconds = 10
+    // Files and tools
+    var showShelf = true
+    var openOnDrag = true
+    var showTools = true
+    var compactTimer = true
+    var timerSound = true
+    var showBattery = true
+    var batteryNotices = true
+    var volumeNotices = false
+
+    var tabs: [Tab] { [.music] + (showShelf ? [.shelf] : []) + (showTools ? [.tools] : []) }
+
+    /// Ready-made looks: they change appearance only, not behavior.
+    static let themes: [(pt: String, en: String, apply: (inout Prefs) -> Void)] = [
+        ("Brilho", "Glow", { $0.background = .glow; $0.backgroundStrength = 0.6; $0.artworkTint = true; $0.artworkShape = .rounded
+            $0.artworkGlow = true; $0.border = false; $0.barStyle = .bars; $0.cornerRadius = 28; $0.progressHeight = 5 }),
+        ("Capa", "Cover", { $0.background = .cover; $0.backgroundStrength = 0.9; $0.artworkTint = true; $0.artworkShape = .rounded
+            $0.artworkGlow = false; $0.border = false; $0.barStyle = .equalizer; $0.cornerRadius = 32; $0.progressHeight = 7 }),
+        ("Disco", "Disc", { $0.background = .glow; $0.backgroundStrength = 1; $0.artworkTint = true; $0.artworkShape = .circle
+            $0.artworkGlow = true; $0.border = true; $0.barStyle = .dots; $0.cornerRadius = 40; $0.progressHeight = 4 }),
+        ("Sóbrio", "Plain", { $0.background = .black; $0.artworkTint = false; $0.tint = [1, 1, 1]; $0.artworkShape = .square
+            $0.artworkGlow = false; $0.border = false; $0.barStyle = .bars; $0.cornerRadius = 20; $0.progressHeight = 3 }),
+    ]
 
     static let skipOptions = [5, 10, 15, 30]
 
-    /// Lê o que foi guardado por cima dos valores de origem, para que opções novas numa
-    /// versão futura não apaguem as escolhas antigas.
+    /// Reads what was saved on top of the defaults, so that new options in a future
+    /// version do not erase earlier choices.
     static func load(from data: Data?) -> Prefs {
         guard let data, let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let base = try? JSONEncoder().encode(Prefs()),
@@ -55,6 +92,7 @@ final class Settings: ObservableObject {
 
     @Published var prefs: Prefs {
         didSet {
+            Language.current = prefs.language
             guard prefs != oldValue, let data = try? JSONEncoder().encode(prefs) else { return }
             defaults.set(data, forKey: Settings.key)
         }
@@ -63,6 +101,7 @@ final class Settings: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         prefs = Prefs.load(from: defaults.data(forKey: Settings.key))
+        Language.current = prefs.language
     }
 
     var tint: NSColor {
@@ -82,38 +121,46 @@ struct SettingsView: View {
 
     var body: some View {
         TabView {
-            general.tabItem { Label("Geral", systemImage: "gearshape") }
-            motion.tabItem { Label("Abrir e fechar", systemImage: "arrow.up.and.down") }
-            look.tabItem { Label("Aspeto", systemImage: "paintbrush") }
-            controls.tabItem { Label("Controlos", systemImage: "playpause") }
+            general.tabItem { Label(L("Geral", "General"), systemImage: "gearshape") }
+            motion.tabItem { Label(L("Abrir e fechar", "Open and close"), systemImage: "arrow.up.and.down") }
+            look.tabItem { Label(L("Aspeto", "Look"), systemImage: "paintbrush") }
+            controls.tabItem { Label(L("Música", "Music"), systemImage: "music.note") }
+            tools.tabItem { Label(L("Ficheiros e ferramentas", "Files and tools"), systemImage: "tray.full") }
         }
         .padding(.top, 8)
-        .frame(width: 480, height: 470)
+        .frame(width: 560, height: 540)
     }
 
     private var general: some View {
         Form {
             Section {
-                Toggle("Abrir ao iniciar sessão", isOn: Binding(get: { login }, set: setLogin))
+                Toggle(L("Abrir ao iniciar sessão", "Open at login"), isOn: Binding(get: { login }, set: setLogin))
                 if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
-                Toggle("Mostrar ícone na barra de menus", isOn: $settings.prefs.menuBarIcon)
+                Toggle(L("Mostrar ícone na barra de menus", "Show menu bar icon"), isOn: $settings.prefs.menuBarIcon)
             } footer: {
-                Text("Sem o ícone, chegas aqui pela roda dentada no notch ou abrindo o Toca outra vez.")
+                Text(L("Sem o ícone, chegas aqui pela roda dentada no notch ou abrindo o Notch outra vez.", "Without the icon, get here from the gear in the notch or by opening Notch again."))
             }
             Section {
-                Picker("Mostrar em", selection: $settings.prefs.screens) {
-                    Text("Todos os ecrãs").tag(Prefs.Screens.all)
-                    Text("Só no ecrã do Mac").tag(Prefs.Screens.builtIn)
-                    Text("Só nos ecrãs externos").tag(Prefs.Screens.external)
+                Picker(L("Idioma", "Language"), selection: $settings.prefs.language) {
+                    Text(L("Do sistema", "System")).tag(Language.system)
+                    Text("Português").tag(Language.pt)
+                    Text("English").tag(Language.en)
                 }
-                Toggle("Esconder a pílula em ecrã inteiro", isOn: $settings.prefs.hideInFullscreen)
-                Toggle("Esconder quando está em pausa", isOn: $settings.prefs.hideWhenPaused)
+            }
+            Section {
+                Picker(L("Mostrar em", "Show on"), selection: $settings.prefs.screens) {
+                    Text(L("Todos os ecrãs", "All displays")).tag(Prefs.Screens.all)
+                    Text(L("Só no ecrã do Mac", "Mac display only")).tag(Prefs.Screens.builtIn)
+                    Text(L("Só nos ecrãs externos", "External displays only")).tag(Prefs.Screens.external)
+                }
+                Toggle(L("Esconder a pílula em ecrã inteiro", "Hide the pill in full screen"), isOn: $settings.prefs.hideInFullscreen)
+                Toggle(L("Esconder quando está em pausa", "Hide while paused"), isOn: $settings.prefs.hideWhenPaused)
             }
             Section {
                 HStack {
-                    Button("Repor predefinições") { settings.prefs = Prefs() }
+                    Button(L("Repor predefinições", "Restore defaults")) { settings.prefs = Prefs() }
                     Spacer()
-                    Button("Sair do Toca") { NSApp.terminate(nil) }
+                    Button(L("Sair do Notch", "Quit Notch")) { NSApp.terminate(nil) }
                 }
             }
         }
@@ -123,20 +170,28 @@ struct SettingsView: View {
     private var motion: some View {
         Form {
             Section {
-                Picker("Abrir", selection: $settings.prefs.trigger) {
-                    Text("Ao passar o rato").tag(Prefs.Trigger.hover)
-                    Text("Ao clicar").tag(Prefs.Trigger.click)
+                Picker(L("Abrir", "Open"), selection: $settings.prefs.trigger) {
+                    Text(L("Ao passar o rato", "On hover")).tag(Prefs.Trigger.hover)
+                    Text(L("Ao clicar", "On click")).tag(Prefs.Trigger.click)
                 }
                 if settings.prefs.trigger == .hover {
-                    slider("Espera para abrir", $settings.prefs.openDelay, 0...1, step: 0.05, seconds)
+                    slider(L("Espera para abrir", "Delay before opening"), $settings.prefs.openDelay, 0...1, step: 0.05, seconds)
                 }
-                slider("Espera para fechar", $settings.prefs.closeDelay, 0...2, step: 0.05, seconds)
+                slider(L("Espera para fechar", "Delay before closing"), $settings.prefs.closeDelay, 0...2, step: 0.05, seconds)
             }
-            Section("Animação") {
-                slider("Velocidade", $settings.prefs.speed, 0.5...2, step: 0.1) { String(format: "%.1f×", $0) }
-                slider("Ressalto", $settings.prefs.bounce, 0...1, step: 0.05, percent)
-                Toggle("Conteúdo entra em sequência", isOn: $settings.prefs.cascade)
-                Button("Experimentar", action: preview)
+            Section(L("Animação", "Animation")) {
+                slider(L("Velocidade", "Speed"), $settings.prefs.speed, 0.5...2, step: 0.1) { String(format: "%.1f×", $0) }
+                slider(L("Ressalto", "Bounce"), $settings.prefs.bounce, 0...1, step: 0.05, percent)
+                Toggle(L("Conteúdo entra em sequência", "Reveal content in sequence"), isOn: $settings.prefs.cascade)
+                Button(L("Experimentar", "Try it"), action: preview)
+            }
+            Section(L("Gestos", "Gestures")) {
+                Picker(L("Deslizar com dois dedos no painel", "Two-finger swipe on the panel"), selection: $settings.prefs.swipe) {
+                    Text(L("Muda de separador", "Switches tab")).tag(Prefs.Swipe.tabs)
+                    Text(L("Muda de faixa", "Changes track")).tag(Prefs.Swipe.tracks)
+                    Text(L("Não faz nada", "Does nothing")).tag(Prefs.Swipe.off)
+                }
+                Toggle(L("Vibração do trackpad ao abrir", "Trackpad haptics when opening"), isOn: $settings.prefs.haptics)
             }
         }
         .formStyle(.grouped)
@@ -144,45 +199,98 @@ struct SettingsView: View {
 
     private var look: some View {
         Form {
-            Section("Fechado") {
-                Toggle("Capa", isOn: $settings.prefs.compactArtwork)
-                Toggle("Barrinhas animadas", isOn: $settings.prefs.compactBars)
-                Toggle("Título, nos ecrãs sem notch", isOn: $settings.prefs.compactTitle)
-                if settings.prefs.compactTitle {
-                    slider("Espaço para o título", $settings.prefs.pillTitleWidth, 80...260, step: 10, points)
+            Section(L("Temas", "Themes")) {
+                HStack {
+                    ForEach(Prefs.themes.indices, id: \.self) { i in
+                        Button(L(Prefs.themes[i].pt, Prefs.themes[i].en)) { Prefs.themes[i].apply(&settings.prefs); preview() }.frame(maxWidth: .infinity)
+                    }
                 }
             }
-            Section("Aberto") {
-                slider("Largura do painel", $settings.prefs.panelWidth, 380...560, step: 10, points)
-                slider("Cantos redondos", $settings.prefs.cornerRadius, 8...40, step: 2, points)
-            }
-            Section("Cor") {
-                Toggle("Usar a cor da capa", isOn: $settings.prefs.artworkTint)
+            Section(L("Fundo e cor", "Background and color")) {
+                Picker(L("Fundo", "Background"), selection: $settings.prefs.background) {
+                    Text(L("Preto", "Black")).tag(Prefs.Background.black)
+                    Text(L("Brilho", "Glow")).tag(Prefs.Background.glow)
+                    Text(L("Capa desfocada", "Blurred cover")).tag(Prefs.Background.cover)
+                    Text(L("Cor em degradê", "Color gradient")).tag(Prefs.Background.color)
+                }
+                if settings.prefs.background != .black {
+                    slider(L("Intensidade", "Intensity"), $settings.prefs.backgroundStrength, 0.1...1, step: 0.05, percent)
+                }
+                Toggle(L("Usar a cor da capa", "Use the cover's color"), isOn: $settings.prefs.artworkTint)
                 if !settings.prefs.artworkTint {
-                    ColorPicker("Cor de destaque", selection: Binding(
+                    ColorPicker(L("Cor de destaque", "Accent color"), selection: Binding(
                         get: { Color(nsColor: settings.tint) },
                         set: { settings.tint = NSColor($0) }), supportsOpacity: false)
                 }
+                Toggle(L("Contorno colorido", "Colored outline"), isOn: $settings.prefs.border)
+                Button(L("Experimentar", "Try it"), action: preview)
             }
-            Section { Button("Experimentar", action: preview) }
+            Section(L("Capa e barras", "Cover and bars")) {
+                Picker(L("Forma da capa", "Cover shape"), selection: $settings.prefs.artworkShape) {
+                    Text(L("Arredondada", "Rounded")).tag(Prefs.ArtworkShape.rounded)
+                    Text(L("Quadrada", "Square")).tag(Prefs.ArtworkShape.square)
+                    Text(L("Disco", "Disc")).tag(Prefs.ArtworkShape.circle)
+                }
+                Toggle(L("Brilho à volta da capa", "Glow around the cover"), isOn: $settings.prefs.artworkGlow)
+                Picker(L("Barrinhas", "Bars"), selection: $settings.prefs.barStyle) {
+                    Text(L("Onda", "Wave")).tag(Prefs.BarStyle.bars)
+                    Text(L("Equalizador", "Equalizer")).tag(Prefs.BarStyle.equalizer)
+                    Text(L("Pontos", "Dots")).tag(Prefs.BarStyle.dots)
+                }
+                slider(L("Espessura do progresso", "Progress bar thickness"), $settings.prefs.progressHeight, 2...10, step: 1, points)
+            }
+            Section(L("Fechado", "Closed")) {
+                Toggle(L("Capa", "Cover"), isOn: $settings.prefs.compactArtwork)
+                Toggle(L("Barrinhas animadas", "Animated bars"), isOn: $settings.prefs.compactBars)
+                Toggle(L("Título, nos ecrãs sem notch", "Title, on displays without a notch"), isOn: $settings.prefs.compactTitle)
+                if settings.prefs.compactTitle {
+                    slider(L("Espaço para o título", "Title width"), $settings.prefs.pillTitleWidth, 80...260, step: 10, points)
+                }
+            }
+            Section(L("Aberto", "Open")) {
+                slider(L("Largura do painel", "Panel width"), $settings.prefs.panelWidth, 380...620, step: 10, points)
+                slider(L("Cantos redondos", "Corner radius"), $settings.prefs.cornerRadius, 8...40, step: 2, points)
+            }
         }
         .formStyle(.grouped)
     }
 
     private var controls: some View {
         Form {
-            Section("Mostrar no painel aberto") {
-                Toggle("Artista", isOn: $settings.prefs.showArtist)
-                Toggle("Barra de progresso", isOn: $settings.prefs.showProgress)
-                Toggle("Anterior e seguinte", isOn: $settings.prefs.showTrackButtons)
-                Toggle("Recuar e avançar", isOn: $settings.prefs.showSkipButtons)
+            Section(L("Mostrar no painel aberto", "Show in the open panel")) {
+                Toggle(L("Artista", "Artist"), isOn: $settings.prefs.showArtist)
+                Toggle(L("Barra de progresso", "Progress bar"), isOn: $settings.prefs.showProgress)
+                Toggle(L("Anterior e seguinte", "Previous and next"), isOn: $settings.prefs.showTrackButtons)
+                Toggle(L("Recuar e avançar", "Skip back and forward"), isOn: $settings.prefs.showSkipButtons)
                 if settings.prefs.showSkipButtons {
-                    Picker("Saltar", selection: $settings.prefs.skipSeconds) {
-                        ForEach(Prefs.skipOptions, id: \.self) { Text("\($0) segundos").tag($0) }
+                    Picker(L("Saltar", "Skip"), selection: $settings.prefs.skipSeconds) {
+                        ForEach(Prefs.skipOptions, id: \.self) { Text(L("\($0) segundos", "\($0) seconds")).tag($0) }
                     }
                 }
             }
-            Section { Button("Experimentar", action: preview) }
+            Section { Button(L("Experimentar", "Try it"), action: preview) }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var tools: some View {
+        Form {
+            Section(L("Ficheiros", "Files")) {
+                Toggle(L("Separador de ficheiros", "Files tab"), isOn: $settings.prefs.showShelf)
+                if settings.prefs.showShelf {
+                    Toggle(L("Abrir ao arrastar ficheiros para o notch", "Open when dragging files to the notch"), isOn: $settings.prefs.openOnDrag)
+                }
+            }
+            Section(L("Ferramentas", "Tools")) {
+                Toggle(L("Separador de ferramentas", "Tools tab"), isOn: $settings.prefs.showTools)
+                Toggle(L("Temporizador no notch fechado", "Timer in the closed notch"), isOn: $settings.prefs.compactTimer)
+                Toggle(L("Som quando o temporizador acaba", "Sound when the timer ends"), isOn: $settings.prefs.timerSound)
+            }
+            Section {
+                Toggle(L("Bateria no painel", "Battery in the panel"), isOn: $settings.prefs.showBattery)
+                Toggle(L("Avisar ao ligar o carregador e com bateria fraca", "Notify on charger changes and low battery"), isOn: $settings.prefs.batteryNotices)
+                Toggle(L("Mostrar o volume quando muda", "Show volume when it changes"), isOn: $settings.prefs.volumeNotices)
+            } header: { Text(L("Avisos", "Notices")) } footer: { Text(L("O indicador de volume do macOS continua a aparecer.", "The macOS volume indicator still appears.")) }
         }
         .formStyle(.grouped)
     }
@@ -191,7 +299,7 @@ struct SettingsView: View {
                         _ format: (Double) -> String) -> some View {
         LabeledContent(title) {
             HStack {
-                // Arredonda aqui em vez de usar `step:`, que desenha um traço por cada passo.
+                // Rounds here instead of using `step:`, which draws a tick for every step.
                 Slider(value: Binding(get: { value.wrappedValue },
                                       set: { value.wrappedValue = ($0 / step).rounded() * step }), in: range)
                     .frame(width: 170).labelsHidden().accessibilityLabel(title)
