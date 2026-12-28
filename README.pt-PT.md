@@ -1,12 +1,12 @@
-<p align="center"><img src="docs/icon.png" width="128" alt="Ícone do Notch"></p>
+<p align="center"><img src="docs/icon.png" width="160" alt="Ícone do Notch"></p>
 <h1 align="center">Notch</h1>
-<p align="center">Controlos de música, ficheiros e pequenas ferramentas no notch do teu Mac.<br>Grátis, de código aberto, sem conta e sem período de teste.</p>
+<p align="center"><b>O teu Mac tem um notch. Dá-lhe que fazer.</b><br>Controlos de música, ficheiros com AirDrop, temporizador e mais, em todos os ecrãs, só com um passar do rato.<br>Grátis, de código aberto, sem conta e sem período de teste.</p>
 <p align="center">
-  <a href="https://github.com/iM-lemoS/Notch/releases/latest/download/Notch.zip"><b>⬇ Transferir Notch.zip</b></a>
+  <a href="https://github.com/iM-lemoS/Notch/releases/latest/download/Notch.zip"><b>⬇ Transferir para Mac</b></a>
+  &nbsp;·&nbsp; <a href="docs/pt/notch.mp4">Ver o vídeo</a>
   &nbsp;·&nbsp; <a href="README.md">English</a> &nbsp;·&nbsp; <b>Português</b>
 </p>
-
-Funciona em todos os ecrãs. Nos que não têm notch aparece uma pequena pílula no topo, ao centro.
+<p align="center"><a href="docs/pt/notch.mp4"><img src="docs/pt/notch.gif" width="820" alt="O vídeo do Notch: o notch abre e mostra controlos de música, ficheiros, temporizador e temas"></a></p>
 
 ## Instalar
 
@@ -20,30 +20,37 @@ Preferes ver o código primeiro? [Compila-o tu](#compilar-a-partir-do-código): 
 
 **Requisitos:** macOS 14 ou mais recente, em Apple Silicon ou Intel. Foi testado em Apple Silicon com o macOS 27; a versão Intel ainda não foi testada num Mac Intel.
 
-## Funcionalidades
+## O que faz
 
-**Música e vídeo**
-- Mostra e controla o que estiver a tocar: Spotify, Música, vídeos no browser e outros.
-- Play/pausa, anterior/seguinte, saltar 5, 10, 15 ou 30 segundos, e barra de progresso arrastável.
-- Clicar na capa abre a app que está a tocar.
+### Controla o que estiver a tocar
 
-**Ficheiros**
-- Arrasta ficheiros para o notch para os teres à mão, ou larga-os diretamente no AirDrop.
-- Arrasta-os de volta para fora, abre-os, ou envia-os por AirDrop, Mensagens ou Mail.
-- O Notch só guarda a localização dos ficheiros. Nunca os copia, move nem apaga.
+Spotify, Música, um vídeo no browser. Vê a capa, põe a tocar ou em pausa, salta uns segundos, muda de faixa ou arrasta a barra de progresso, sem saíres do que estás a fazer. Clicar na capa abre a app que está a tocar.
 
-**Ferramentas**
-- Temporizador, com a contagem visível no notch fechado.
-- Volume e saída de som.
-- Impedir o ecrã de adormecer.
-- Avisos do carregador e de bateria fraca e, se quiseres, do volume.
+<img src="docs/pt/music.jpg" alt="Controlos de música abertos no notch">
 
-**Ao teu gosto**
-- Quatro temas, quatro fundos, cor de destaque, forma da capa, estilo das barrinhas, tamanhos e cantos.
-- Abre ao passar o rato ou ao clicar, com os tempos, a velocidade e o ressalto que escolheres.
-- Desliza com dois dedos para mudar de separador ou de faixa.
-- Escolhe os ecrãs e esconde o que não usas.
-- Em português e inglês.
+### Guarda os ficheiros à mão
+
+Arrasta ficheiros para o notch e ele abre-se. Guarda-os ali ou larga-os diretamente no AirDrop. Mais tarde, arrasta-os para fora ou envia-os por AirDrop, Mensagens ou Mail. O Notch só guarda a localização dos ficheiros: nunca os copia, move nem apaga.
+
+<img src="docs/pt/files.jpg" alt="Quatro ficheiros guardados, ao lado dos botões AirDrop, Mensagens e Mail">
+
+### Pequenas ferramentas, sempre ali
+
+Um temporizador que continua a contar no notch fechado, volume, saída de som, um botão para o ecrã não adormecer e avisos do carregador e de bateria fraca.
+
+<img src="docs/pt/tools.jpg" alt="Temporizador, volume e manter acordado no notch">
+
+### Funciona em todos os ecrãs
+
+Os ecrãs sem notch recebem uma pequena pílula no topo, ao centro, com tudo o que o notch tem. Escolhe em que ecrãs aparece.
+
+<img src="docs/pt/screens.jpg" alt="Um portátil e dois ecrãs externos, todos com o Notch">
+
+### Fica ao teu gosto
+
+Quatro temas, quatro fundos, cor de destaque, forma da capa, estilo das barrinhas, tamanhos e cantos. Abre ao passar o rato ou ao clicar, com os tempos, a velocidade e o ressalto que escolheres. Desliza com dois dedos para mudar de separador ou de faixa. Em português e inglês.
+
+<img src="docs/pt/themes.jpg" alt="Os temas Capa, Disco, Sóbrio e Brilho">
 
 Abre as definições na roda dentada do notch aberto, no ícone ♪ da barra de menus, ou abrindo o Notch outra vez.
 
@@ -84,3 +91,5 @@ Contribuições são bem-vindas: vê o [CONTRIBUTING.md](CONTRIBUTING.md#portugu
 ## Licença
 
 [MIT](LICENSE). O Notch é um projeto independente, sem ligação à Apple, ao Spotify nem a qualquer outra app aqui referida.
+
+O ícone e as imagens do vídeo e dos screenshots foram criados com IA para este projeto; as músicas, capas e ficheiros que aparecem são inventados.
