@@ -80,20 +80,24 @@ final class Shelf: ObservableObject {
 struct ShelfPanel: View {
     @ObservedObject var shelf: Shelf
     var dragging: Bool
+    var targeted: Bool // files are over the panel, which keeps them wherever they are dropped except on AirDrop
     var tint: Color
     var dropped: () -> Void
+    @LocalState private var overAirDrop = false
 
     var body: some View {
         Group {
             if dragging {
                 HStack(spacing: 12) {
-                    DropZone(symbol: "tray.and.arrow.down.fill", title: L("Guardar aqui", "Keep here"), tint: tint) { shelf.add($0); dropped() }
-                    DropZone(symbol: "dot.radiowaves.left.and.right", title: L("Enviar por AirDrop", "Send with AirDrop"), tint: tint) {
-                        Shelf.share($0, via: .sendViaAirDrop); dropped()
-                    }
+                    DropZone(symbol: "tray.and.arrow.down.fill", title: L("Guardar aqui", "Keep here"), tint: tint, targeted: targeted && !overAirDrop)
+                    DropZone(symbol: "dot.radiowaves.left.and.right", title: L("Enviar por AirDrop", "Send with AirDrop"), tint: tint, targeted: overAirDrop)
+                        .onDrop(of: ["public.file-url"], isTargeted: $overAirDrop) {
+                            Shelf.read($0) { Shelf.share($0, via: .sendViaAirDrop); dropped() }
+                            return true
+                        }
                 }
             } else if shelf.files.isEmpty {
-                DropZone(symbol: "tray.and.arrow.down", title: L("Arrasta ficheiros para aqui", "Drag files here"), tint: tint) { shelf.add($0) }
+                DropZone(symbol: "tray.and.arrow.down", title: L("Arrasta ficheiros para aqui", "Drag files here"), tint: tint, targeted: targeted)
             } else {
                 files
             }
@@ -118,7 +122,6 @@ struct ShelfPanel: View {
             }
             .frame(width: 112)
         }
-        .onDrop(of: ["public.file-url"], isTargeted: nil) { Shelf.read($0, then: shelf.add); return true }
     }
 }
 
@@ -180,8 +183,7 @@ private struct DropZone: View {
     var symbol: String
     var title: String
     var tint: Color
-    var receive: ([URL]) -> Void
-    @LocalState private var targeted = false
+    var targeted: Bool
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -196,6 +198,5 @@ private struct DropZone: View {
                                     style: StrokeStyle(lineWidth: 1.5, dash: targeted ? [] : [6, 5])))
         .scaleEffect(targeted ? 1.02 : 1)
         .animation(.spring(response: 0.25, dampingFraction: 0.7), value: targeted)
-        .onDrop(of: ["public.file-url"], isTargeted: $targeted) { Shelf.read($0, then: receive); return true }
     }
 }

@@ -5,7 +5,9 @@ import SwiftUI
 final class NotchPanel: NSPanel {
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        level = .init(rawValue: NSWindow.Level.screenSaver.rawValue)
+        // As high as it can be and still receive files: macOS offers no drags to windows above this level,
+        // it gives the files to whatever is behind them.
+        level = .init(rawValue: Int(CGWindowLevelForKey(.draggingWindow)) - 1)
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         isOpaque = false
         backgroundColor = .clear
@@ -126,11 +128,16 @@ final class NotchController {
         state.expanded ? watch() : open()
     }
 
-    /// Files are being dragged: near the notch, opens the area to drop them.
+    /// Files are being dragged. Gets ready to receive them at once, because macOS takes a moment to notice
+    /// that the window accepts the mouse; near the notch, opens the area to drop them.
     func filesDragged(at point: NSPoint) {
         guard settings.prefs.showShelf, settings.prefs.openOnDrag else { return }
+        if !state.catching { state.catching = true }
+        if panel.ignoresMouseEvents { panel.ignoresMouseEvents = false }
         if !state.expanded {
-            guard hotRect().insetBy(dx: -50, dy: -30).contains(point) else { return }
+            let size = state.catchSize(hub.live, settings.prefs)
+            guard abs(point.x - frame.midX) <= size.width / 2, point.y >= frame.maxY - size.height, frame.insetBy(dx: 0, dy: -1).contains(point)
+            else { return }
             open()
             openedByDrag = true
         }
@@ -141,9 +148,14 @@ final class NotchController {
 
     func dragEnded() {
         openedByDrag = false
-        guard state.dragging else { return }
-        // Gives the drop time to reach the zones before they disappear.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.state.dragging = false }
+        guard state.catching else { return }
+        // Gives the drop time to arrive before the zones disappear.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            self.state.dragging = false
+            self.state.catching = false
+            if !self.state.expanded { self.panel.ignoresMouseEvents = true }
+        }
     }
 
     /// Horizontal two-finger swipe: switches tab or track, once per gesture.

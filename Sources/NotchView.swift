@@ -75,9 +75,18 @@ final class NotchState: ObservableObject {
     @Published var expanded = false
     @Published var fullscreen = false
     @Published var tab = Tab.music
+    @Published var catching = false // files are being dragged somewhere: ready to receive them
     @Published var dragging = false // files are being dragged here
+    @Published var filesOver = false // files are over the window
     @Published var metrics: Metrics
     init(metrics: Metrics) { self.metrics = metrics }
+
+    /// Where dragged files open the panel. It reaches below the notch so that they need not touch
+    /// the top edge of the screen, where macOS opens Mission Control.
+    func catchSize(_ live: Live, _ p: Prefs) -> CGSize {
+        let size = compactSize(live, p)
+        return CGSize(width: max(size.width, 220) + 180, height: size.height + 60)
+    }
 
     func compactSize(_ live: Live, _ p: Prefs) -> CGSize {
         let full = CGSize(width: metrics.gap(p, live) + metrics.wing(p, live) * 2, height: metrics.barHeight)
@@ -224,6 +233,18 @@ struct NotchView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .animation(motion(open: open, prefs), value: Phase(open: open, size: size, tab: state.tab))
+            .background(alignment: .top) {
+                // Files dropped in one quick move arrive while the panel is still growing. macOS gives them to
+                // whatever is behind where the window is fully clear, so this fills the area, barely visible.
+                if state.catching {
+                    let area = open ? panel : state.catchSize(live, prefs)
+                    Color.black.opacity(0.02).frame(width: area.width, height: area.height)
+                }
+            }
+            .onDrop(of: prefs.showShelf ? ["public.file-url"] : [], isTargeted: $state.filesOver) { providers in
+                Shelf.read(providers) { hub.shelf.add($0); state.tab = .shelf; state.dragging = false }
+                return true
+            }
             .environment(\.colorScheme, .dark)
     }
 
@@ -378,7 +399,7 @@ struct Expanded: View {
                 switch state.tab {
                 case .music: content
                 case .shelf:
-                    ShelfPanel(shelf: hub.shelf, dragging: state.dragging, tint: Color(nsColor: tint)) { state.dragging = false }
+                    ShelfPanel(shelf: hub.shelf, dragging: state.dragging, targeted: state.filesOver, tint: Color(nsColor: tint)) { state.dragging = false }
                         .padding(.horizontal, 16).padding(.bottom, 16)
                         .reveal(1, shown: shown, speed: prefs.speed)
                 case .tools:
