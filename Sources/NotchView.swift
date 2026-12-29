@@ -50,6 +50,7 @@ final class Hub {
     let microphone: Microphone
     let prompter: Prompter
     let arrivals: Arrivals
+    let loop: Loop
     let guide: Guide
     var openSettings: () -> Void = {}
 
@@ -62,6 +63,13 @@ final class Hub {
         arrivals = Arrivals(settings: settings, now: now)
         mixer = Mixer(media: media, settings: settings)
         guide = Guide(settings: settings)
+        loop = Loop(media: media, ask: Loop.system(settings))
+        loop.process = { [mixer] in mixer.current(bundle: $0)?.id }
+        loop.refused = { [guide, mixer, settings] bundle, answer in
+            guard let source = mixer.current(bundle: bundle) else { return }
+            Browser.supported.contains(bundle) ? guide.start(.browser(source), after: answer == .notAllowed ? .notAllowed : settings.prefs.browserControl ? .scriptingOff : nil)
+                : guide.start(.automation(source), after: .notAllowed)
+        }
         agenda.needsAccess = { [guide] in guide.start(.calendar) }
         arrivals.needsAccess = { [guide, arrivals] in guide.start(.folders(arrivals.denied)) }
         guide.done = { [agenda, arrivals] need in
@@ -250,14 +258,18 @@ struct NotchView: View {
         let top = metrics.contentTop + (live.call == nil ? 0 : CallBar.height + 8)
         let onMusic = open && !state.prompting && state.tab == .music && state.choosing == nil
         let compactMusic = !open && !hidden && live.music
+        let glass = open && !state.prompting && prefs.background == .glass
 
         // Background and content are layers over a rectangle of the exact size, so nothing
         // inside can stop it from shrinking until it disappears.
         Color.clear
             .frame(width: size.width, height: size.height)
             .background {
-                shape.fill(.black)
-                    .shadow(color: .black.opacity(open ? 0.45 : 0), radius: open ? 14 : 0, y: open ? 5 : 0)
+                ZStack {
+                    if glass { GlassBehind(shape: shape).transition(.opacity) }
+                    shape.fill(.black.opacity(glass ? 0 : 1))
+                        .shadow(color: .black.opacity(open && !glass ? 0.45 : 0), radius: open ? 14 : 0, y: open ? 5 : 0)
+                }
             }
             .overlay {
                 Backdrop(style: prefs.background, strength: prefs.backgroundStrength, tint: Color(nsColor: tint),
@@ -291,6 +303,7 @@ struct NotchView: View {
                     }
                     .clipShape(shape)
             }
+            .overlay { if glass { GlassEdge(shape: shape).transition(.opacity) } }
             .overlay {
                 if prefs.border {
                     shape.stroke(LinearGradient(colors: [.clear, Color(nsColor: tint).opacity(0.7)], startPoint: .top, endPoint: .bottom),
@@ -405,7 +418,7 @@ struct Backdrop: View {
             ZStack {
                 switch style {
                 case .black: Color.clear
-                case .glow:
+                case .glow, .glass:
                     // Solid color with the gradient as a mask, so that the color animates between tracks.
                     tint.mask {
                         ZStack {
@@ -428,9 +441,15 @@ struct Backdrop: View {
                 case .color:
                     tint.mask(LinearGradient(colors: [.clear, .black.opacity(0.6 * strength)], startPoint: .top, endPoint: .bottom))
                 }
-                LinearGradient(stops: [.init(color: .black, location: 0),
+                if style == .glass {
+                    // Black next to the notch, and more and more see-through on the way down.
+                    let end = min(header / max(geo.size.height, 1), 1)
+                    LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: end * 0.9),
+                                           .init(color: .black.opacity(1 - 0.6 * strength), location: min(end + 0.25, 0.9)),
+                                           .init(color: .black.opacity(1 - 0.85 * strength), location: 1)], startPoint: .top, endPoint: .bottom).zIndex(-1)
+                } else { LinearGradient(stops: [.init(color: .black, location: 0),
                                        .init(color: .black, location: min(header / max(geo.size.height, 1), 1) * 0.8),
-                                       .init(color: .clear, location: 0.75)], startPoint: .top, endPoint: .bottom)
+                                       .init(color: .clear, location: 0.75)], startPoint: .top, endPoint: .bottom) }
             }
         }
     }
@@ -666,7 +685,7 @@ struct Expanded: View {
                                 ControlButton(symbol: "gobackward.\(skip)", label: L("Recuar \(skip) segundos", "Back \(skip) seconds")) { media.skip(-Double(skip)) }
                             }
                             ControlButton(symbol: track.playing ? "pause.fill" : "play.fill",
-                                          label: track.playing ? L("Pausa", "Pause") : L("Reproduzir", "Play"), size: 22, action: media.toggle)
+                                          label: track.playing ? L("Pausa", "Pause") : L("Reproduzir", "Play"), size: 20, glass: true, action: media.toggle)
                             if prefs.showSkipButtons {
                                 ControlButton(symbol: "goforward.\(skip)", label: L("Avançar \(skip) segundos", "Forward \(skip) seconds")) { media.skip(Double(skip)) }
                             }
@@ -676,6 +695,7 @@ struct Expanded: View {
                         }
                         .frame(maxWidth: .infinity)
                         .overlay(alignment: .leading) { sources }
+                        .overlay(alignment: .trailing) { if prefs.showLoop { LoopButton(loop: hub.loop, media: media, tint: Color(nsColor: tint)) } }
                         .reveal(2, shown: shown, speed: prefs.speed)
                     }
                     if prefs.sideVolume {
@@ -766,7 +786,7 @@ private struct TabButton: View {
             Image(systemName: tab.symbol).font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(selected ? tint : .white.opacity(hover ? 0.9 : 0.5))
                 .frame(width: width, height: 22)
-                .background(Capsule().fill(.white.opacity(selected ? 0.14 : hover ? 0.08 : 0)))
+                .background { if selected { Glass(Capsule()) } else { Plain(Capsule(), amount: hover ? 1 : 0) } }
                 .overlay(alignment: .topTrailing) {
                     if badge > 0 {
                         Text("\(badge)").font(.system(size: 7, weight: .bold)).foregroundStyle(.black)
@@ -786,17 +806,17 @@ struct ControlButton: View {
     var size: CGFloat = 15
     var side: CGFloat = 38
     var dim = false
+    var tint: Color?
+    var glass = false // visible also without the pointer
     var action: () -> Void
     @LocalState private var hover = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: size, weight: .semibold)).foregroundStyle(.white.opacity(dim && !hover ? 0.5 : 1))
+            Image(systemName: symbol).font(.system(size: size, weight: .semibold)).foregroundStyle(tint ?? .white.opacity(dim && !hover ? 0.5 : 1))
                 .frame(width: side, height: side)
-                .background(Circle().fill(.white.opacity(hover ? 0.16 : 0)))
-                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GlassPress(shape: Circle(), glass: glass, rest: glass ? 1 : 0, swell: 1.12))
         .onHover { hover = $0 }
         .help(label).accessibilityLabel(label)
     }
@@ -804,11 +824,13 @@ struct ControlButton: View {
 
 /// Draggable bar, used for progress and volume.
 struct TrackBar: View {
+    static let knob: CGFloat = 20
     var fraction: Double
     var tint: Color
     var height: CGFloat
     var item = ""                        // when this changes, the bar slides to its new value
     var live = false                     // applies while dragging instead of only at the end
+    var knob = false                     // always there, and not only under the pointer
     var moved: (Double?) -> Void = { _ in }
     var set: (Double) -> Void
     @LocalState private var drag: Double?
@@ -816,19 +838,29 @@ struct TrackBar: View {
 
     var body: some View {
         GeometryReader { geo in
+            let f = min(max(drag ?? fraction, 0), 1), held = knob || hover || drag != nil
+            // With the knob there, the color ends under its middle.
+            let place = held ? TrackBar.knob / 2 + (geo.size.width - TrackBar.knob) * f : geo.size.width * f
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.18))
-                Capsule().fill(tint).frame(width: max(0, geo.size.width * min(max(drag ?? fraction, 0), 1)))
+                Groove(shape: Capsule())
+                Capsule().fill(LinearGradient(colors: [tint.opacity(0.75), tint], startPoint: .top, endPoint: .bottom)).frame(width: max(0, place))
                     .animation(.smooth(duration: Swap.duration), value: item)
             }
-            .frame(height: height + (drag != nil ? 3 : hover ? 1.5 : 0))
+            .frame(height: height + (drag != nil ? 2 : hover ? 1 : 0))
             .frame(maxHeight: .infinity)
+            .overlay(alignment: .leading) {
+                if held {
+                    let size = drag != nil ? CGSize(width: 30, height: 22) : CGSize(width: TrackBar.knob, height: knob ? 14 : 12)
+                    GlassKnob(pressed: drag != nil).frame(width: size.width, height: size.height).offset(x: place - size.width / 2)
+                        .animation(GlassKnob.spring, value: drag != nil).transition(.scale(scale: 0.4).combined(with: .opacity))
+                }
+            }
             .contentShape(Rectangle())
             .onHover { hover = $0 }
             .animation(.easeOut(duration: 0.15), value: hover)
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged {
-                    let f = min(max($0.location.x / geo.size.width, 0), 1)
+                    let f = min(max(($0.location.x - TrackBar.knob / 2) / max(geo.size.width - TrackBar.knob, 1), 0), 1)
                     drag = f
                     moved(f)
                     if live { set(f) }

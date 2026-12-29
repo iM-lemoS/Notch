@@ -143,7 +143,7 @@ private struct ShelfItem: View {
                 .foregroundStyle(.white.opacity(0.75))
         }
         .frame(width: 60, height: 60)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.white.opacity(hover ? 0.12 : 0)))
+        .background(Plain(RoundedRectangle(cornerRadius: 9, style: .continuous), amount: hover ? 1 : 0))
         .overlay(alignment: .topTrailing) {
             if hover {
                 Button { shelf.remove(url) } label: {
@@ -176,7 +176,7 @@ private struct ShelfAction: View {
             }
             .font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.9))
             .padding(.horizontal, 8).frame(height: 25)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.white.opacity(hover ? 0.2 : 0.09)))
+            .background(Plain(RoundedRectangle(cornerRadius: 8, style: .continuous), amount: hover ? 1.7 : 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 }

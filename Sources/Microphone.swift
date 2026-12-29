@@ -290,7 +290,7 @@ struct CallBar: View {
                 }
             }
             .padding(.leading, 5).padding(.trailing, 8).frame(height: CallBar.height)
-            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(call.muted ? Microphone.red.opacity(0.2) : .white.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Microphone.red.opacity(call.muted ? 0.18 : 0))).background(Plain(RoundedRectangle(cornerRadius: 11, style: .continuous)))
         }
     }
 
@@ -298,7 +298,7 @@ struct CallBar: View {
         Button(action: microphone.toggle) {
             Image(systemName: call.muted ? "mic.slash.fill" : "mic.fill").font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(call.muted ? .white : .black).contentTransition(.symbolEffect(.replace))
-                .frame(width: 46, height: 28).background(Capsule().fill(call.muted ? Microphone.red : tint)).contentShape(Capsule())
+                .frame(width: 46, height: 28).background(Glass(Capsule(), tint: call.muted ? Microphone.red : tint)).contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .help(call.muted ? L("Voltar a ligar o microfone", "Turn the microphone back on") : L("Silenciar o microfone", "Mute the microphone"))

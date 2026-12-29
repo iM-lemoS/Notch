@@ -26,6 +26,8 @@ Preferes ver o código primeiro? [Compila-o tu](#compilar-a-partir-do-código): 
 
 Spotify, Música, um vídeo no browser. Vê a capa, põe a tocar ou em pausa, salta uns segundos, muda de faixa ou arrasta a barra de progresso, sem saíres do que estás a fazer. Clicar na capa abre a app que está a tocar.
 
+Repete também a lista ou a faixa a partir do notch: as duas na Música e no YouTube Music, a lista no Spotify, e o vídeo nos outros sites abertos no Chrome ou no Brave. O botão só aparece nas apps que o permitem.
+
 <img src="docs/pt/music.jpg" alt="Controlos de música abertos no notch">
 
 Várias apps a tocar ao mesmo tempo? Aparecem juntas, no notch fechado e por baixo dos controlos quando ele abre; o botão ao lado dos controlos mostra a lista completa. Silencia ou muda o volume de cada uma em separado (macOS 14.2 ou mais recente). Cada app pode também tocar noutro sítio, como a música nas colunas e a chamada nos auscultadores. O Notch lembra-se das duas coisas para a próxima vez que essa app tocar. Põe também o Spotify e a Música a tocar ou em pausa quando quiseres. Nas outras apps, como os browsers, o macOS só deixa fazê-lo enquanto são a fonte principal, normalmente a última que começou a tocar; nos outros casos, o botão abre a app. O Chrome e o Brave não têm este limite: na primeira vez que usas o botão deles, um guia curto ajuda-te a ligar o que for preciso.
@@ -66,7 +68,7 @@ Os ecrãs sem notch recebem uma pequena pílula no topo, ao centro, com tudo o q
 
 ### Fica ao teu gosto
 
-Quatro temas, quatro fundos, cor de destaque, forma da capa, estilo das barrinhas, tamanhos e cantos. Abre ao passar o rato ou ao clicar, com os tempos, a velocidade e o ressalto que escolheres. Desliza com dois dedos para mudar de separador ou de faixa. Em português e inglês.
+Cinco temas, cinco fundos, incluindo Liquid Glass (o vidro nativo do macOS 26; nas versões anteriores, o mais parecido que há), cor de destaque, forma da capa, estilo das barrinhas, tamanhos e cantos. Abre ao passar o rato ou ao clicar, com os tempos, a velocidade e o ressalto que escolheres. Desliza com dois dedos para mudar de separador ou de faixa. Em português e inglês.
 
 <img src="docs/pt/themes.jpg" alt="Os temas Capa, Disco, Sóbrio e Brilho">
 
@@ -111,7 +113,8 @@ git clone https://github.com/iM-lemoS/Notch.git && cd Notch && ./build.sh --inst
 | `Sources/Agenda.swift`, `Sources/CalendarPanel.swift` | Leitura dos eventos e avisos; o separador do calendário |
 | `Sources/Microphone.swift` | Microfone em uso, e silenciá-lo |
 | `Sources/Arrivals.swift` | Capturas e downloads novos |
-| `Sources/Style.swift` | O visual das janelas |
+| `Sources/Style.swift`, `Sources/Glass.swift` | O visual das janelas; o vidro |
+| `Sources/Loop.swift` | Repetir a faixa ou a lista |
 | `Sources/Prompter.swift` | O teleponto e a janela do texto dele |
 | `Sources/Guide.swift` | O guia para o que o macOS ou o browser precisam |
 | `Sources/Settings.swift`, `Sources/Language.swift` | Definições; textos nas duas línguas |

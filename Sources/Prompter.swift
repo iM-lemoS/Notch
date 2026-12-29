@@ -323,7 +323,7 @@ private struct PrompterEditor: View {
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.08)))
+                .background(Plain(RoundedRectangle(cornerRadius: 16, style: .continuous)))
             HStack {
                 Button(L("Abrir ficheiro…", "Open file…"), action: pick)
                 Button(L("Apagar texto", "Clear text")) { prompter.text = "" }.disabled(prompter.text.isEmpty)

@@ -839,7 +839,7 @@ struct SourceRow: View {
             }
         }
         .padding(.horizontal, 8).frame(height: 36)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(0.08)))
+        .background(Plain(RoundedRectangle(cornerRadius: 10, style: .continuous)))
         .opacity(source.active ? 1 : 0.6)
     }
 }
@@ -942,7 +942,7 @@ private struct PickerRow: View {
                 if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(tint) }
             }
             .font(.system(size: 11, weight: .medium)).padding(.horizontal, 10).frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.white.opacity(hover ? 0.18 : 0.08)))
+            .background(Plain(RoundedRectangle(cornerRadius: 9, style: .continuous), amount: hover ? 1.6 : 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 }
@@ -997,6 +997,7 @@ struct SideVolume: View {
 
 /// Like TrackBar, standing up.
 private struct UprightBar: View {
+    static let knob: CGFloat = 10
     var fraction: Double
     var tint: Color
     var set: (Double) -> Void
@@ -1005,19 +1006,27 @@ private struct UprightBar: View {
 
     var body: some View {
         GeometryReader { geo in
+            let f = min(max(drag ?? fraction, 0), 1), held = hover || drag != nil
+            let place = held ? UprightBar.knob / 2 + (geo.size.height - UprightBar.knob) * f : geo.size.height * f
             ZStack(alignment: .bottom) {
-                Rectangle().fill(.white.opacity(0.18))
-                Rectangle().fill(tint).frame(height: geo.size.height * min(max(drag ?? fraction, 0), 1))
+                Groove(shape: Capsule())
+                Capsule().fill(LinearGradient(colors: [tint.opacity(0.75), tint], startPoint: .leading, endPoint: .trailing)).frame(height: max(0, place))
             }
             .frame(width: drag != nil ? 9 : hover ? 7.5 : 6)
-            .clipShape(Capsule())
             .frame(maxWidth: .infinity)
+            .overlay(alignment: .bottom) {
+                if held {
+                    let size = drag != nil ? CGSize(width: 24, height: 20) : CGSize(width: 16, height: UprightBar.knob)
+                    GlassKnob(pressed: drag != nil).frame(width: size.width, height: size.height).offset(y: size.height / 2 - place)
+                        .animation(GlassKnob.spring, value: drag != nil).transition(.scale(scale: 0.4).combined(with: .opacity))
+                }
+            }
             .contentShape(Rectangle())
             .onHover { hover = $0 }
             .animation(.easeOut(duration: 0.15), value: hover)
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged {
-                    let f = min(max(1 - $0.location.y / geo.size.height, 0), 1)
+                    let f = min(max((geo.size.height - $0.location.y - UprightBar.knob / 2) / max(geo.size.height - UprightBar.knob, 1), 0), 1)
                     drag = f
                     set(f)
                 }

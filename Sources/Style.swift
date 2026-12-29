@@ -30,17 +30,23 @@ struct NotchStyled<Content: View>: View {
             .tint(tint)
             .toggleStyle(NotchToggle())
             .buttonStyle(NotchButton())
-            .background { WindowGlow(tint: tint).ignoresSafeArea() }
+            .background { WindowBackdrop(tint: tint, glass: settings.prefs.background == .glass, strength: settings.prefs.backgroundStrength).ignoresSafeArea() }
             .environment(\.colorScheme, .dark)
             .animation(.smooth(duration: Swap.duration), value: tint)
     }
 }
 
-private struct WindowGlow: View {
+private struct WindowBackdrop: View {
     var tint: Color
+    var glass: Bool
+    var strength: Double
     var body: some View {
         GeometryReader { geo in
-            Color.black.overlay {
+            ZStack {
+                if glass, !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency { GlassBehind(shape: Rectangle()) }
+                Color.black.opacity(glass && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 - 0.75 * strength : 1)
+            }
+            .overlay {
                 tint.mask {
                     ZStack {
                         RadialGradient(colors: [.black.opacity(0.3), .clear], center: .bottomLeading, startRadius: 0, endRadius: geo.size.width * 0.7)
@@ -58,7 +64,8 @@ extension NSWindow {
         styleMask.insert(.fullSizeContentView)
         titlebarAppearsTransparent = true
         titleVisibility = .hidden
-        backgroundColor = .black
+        backgroundColor = .clear
+        isOpaque = false
         appearance = NSAppearance(named: .darkAqua)
     }
 }
@@ -93,7 +100,7 @@ struct Card<Content: View>: View {
         VStack(alignment: .leading, spacing: 7) {
             if let title { Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.55)).padding(.leading, 4).accessibilityAddTraits(.isHeader) }
             _VariadicView.Tree(CardRows()) { content }
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.08)))
+                .background(Plain(RoundedRectangle(cornerRadius: 16, style: .continuous)))
             if let footer {
                 Text(footer).font(.system(size: 11)).foregroundStyle(.white.opacity(0.5)).lineSpacing(1.5)
                     .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
@@ -134,49 +141,56 @@ struct Row<Control: View>: View {
 // MARK: Controls
 
 struct NotchToggle: ToggleStyle {
-    @Environment(\.accent) private var accent
-    @Environment(\.isEnabled) private var enabled
-
     func makeBody(configuration: Configuration) -> some View {
-        Button { configuration.isOn.toggle() } label: {
+        Button { configuration.isOn.toggle() } label: { configuration.label }
+            .buttonStyle(Switch(on: configuration.isOn))
+            .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch) }
+    }
+
+    private struct Switch: ButtonStyle {
+        var on: Bool
+        @Environment(\.accent) private var accent
+        @Environment(\.isEnabled) private var enabled
+
+        func makeBody(configuration: Configuration) -> some View {
+            let pressed = configuration.isPressed
             HStack(spacing: 14) {
                 configuration.label
                 Spacer(minLength: 0)
-                Capsule().fill(configuration.isOn ? accent : .white.opacity(0.18)).frame(width: 36, height: 21)
-                    .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-                        Circle().fill(configuration.isOn ? .black.opacity(0.85) : .white.opacity(0.9)).padding(3)
+                Groove(shape: Capsule(), tint: on ? accent : nil).frame(width: 44, height: 23)
+                    .overlay(alignment: on ? .trailing : .leading) {
+                        GlassKnob(pressed: pressed).frame(width: pressed ? 34 : 25, height: pressed ? 27 : 18).padding(.horizontal, pressed ? -2 : 2.5)
                     }
-                    .animation(.spring(response: 0.25, dampingFraction: 0.8), value: configuration.isOn)
+                    .animation(GlassKnob.spring, value: on)
+                    .animation(GlassKnob.spring, value: pressed)
             }
             .opacity(enabled ? 1 : 0.4)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch) }
+    }
+}
+
+/// The channel in which a knob slides: sunk into the glass.
+struct Groove<S: InsettableShape>: View {
+    var shape: S
+    var tint: Color?
+    var body: some View {
+        ZStack {
+            shape.fill(Color.white.opacity(0.13).shadow(.inner(color: .black.opacity(0.55), radius: 2, y: 1)))
+            shape.fill((tint ?? .clear).shadow(.inner(color: .black.opacity(0.3), radius: 2, y: 1))).opacity(tint == nil ? 0 : 1)
+            shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.06), .white.opacity(0.28)], startPoint: .top, endPoint: .bottom), lineWidth: 0.6)
+        }
     }
 }
 
 struct NotchButton: ButtonStyle {
     var main = false // the one to press
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, main: main) }
+    @Environment(\.accent) private var accent
 
-    private struct Face: View {
-        let configuration: Configuration
-        var main: Bool
-        @Environment(\.accent) private var accent
-        @Environment(\.isEnabled) private var enabled
-        @LocalState private var hover = false
-
-        var body: some View {
-            configuration.label
-                .font(.system(size: 12, weight: main ? .semibold : .medium)).foregroundStyle(main ? .black : .white.opacity(0.92)).lineLimit(1)
-                .padding(.horizontal, 13).frame(minHeight: 27)
-                .background(Capsule().fill(main ? accent : .white.opacity(hover ? 0.2 : 0.12)))
-                .brightness(main && hover ? 0.08 : 0)
-                .opacity(enabled ? configuration.isPressed ? 0.7 : 1 : 0.4)
-                .contentShape(Capsule())
-                .onHover { hover = $0 }
-        }
+    func makeBody(configuration: Configuration) -> some View {
+        GlassPress(shape: Capsule(), tint: main ? accent : nil, glass: main).makeBody(configuration: configuration, label: configuration.label
+            .font(.system(size: 12, weight: main ? .semibold : .medium)).foregroundStyle(main ? .black : .white.opacity(0.92)).lineLimit(1)
+            .padding(.horizontal, 13).frame(minHeight: 27))
     }
 }
 
@@ -190,6 +204,7 @@ struct Choice<Value: Hashable>: View {
     var title: String
     @Binding var selection: Value
     var options: [(value: Value, name: String)]
+    @Namespace private var space
     @Environment(\.accent) private var accent
     @Environment(\.isEnabled) private var enabled
 
@@ -216,16 +231,15 @@ struct Choice<Value: Hashable>: View {
         HStack(spacing: 2) {
             ForEach(options, id: \.value) { option in
                 let on = option.value == selection
-                Button { selection = option.value } label: {
+                Button { withAnimation(GlassKnob.spring) { selection = option.value } } label: {
                     Text(option.name).font(.system(size: 12, weight: on ? .semibold : .medium)).foregroundStyle(on ? .black : .white.opacity(0.75))
                         .fixedSize().padding(.horizontal, 11).frame(height: 23)
-                        .background(Capsule().fill(on ? accent : .clear)).contentShape(Capsule())
+                        .background { if on { Glass(Capsule(), tint: accent).matchedGeometryEffect(id: "selected", in: space) } }.contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(2).background(Capsule().fill(.white.opacity(0.1)))
-        .animation(.easeOut(duration: 0.15), value: selection)
+        .padding(2).background(Groove(shape: Capsule()))
     }
 
     private var menu: some View {
@@ -244,7 +258,7 @@ struct MenuFace: View {
             Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.white.opacity(0.5))
         }
         .foregroundStyle(.white.opacity(0.92)).padding(.horizontal, 12).frame(height: 27)
-        .background(Capsule().fill(.white.opacity(0.12))).contentShape(Capsule())
+        .background(Plain(Capsule(), amount: 1.5)).contentShape(Capsule())
     }
 }
 
@@ -262,7 +276,7 @@ struct Dial: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            TrackBar(fraction: (value - range.lowerBound) / (range.upperBound - range.lowerBound), tint: accent, height: 6, live: true) { fraction in
+            TrackBar(fraction: (value - range.lowerBound) / (range.upperBound - range.lowerBound), tint: accent, height: 6, live: true, knob: true) { fraction in
                 let new = ((range.lowerBound + fraction * (range.upperBound - range.lowerBound)) / step).rounded() * step
                 value = min(max(new, range.lowerBound), range.upperBound)
             }

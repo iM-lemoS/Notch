@@ -258,7 +258,7 @@ struct ToolsPanel: View {
             }
             .foregroundStyle(on ? .black : .white.opacity(0.85))
             .frame(width: 62).frame(maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(on ? tint : .white.opacity(0.08)))
+            .background { let shape = RoundedRectangle(cornerRadius: 14, style: .continuous); if on { Glass(shape, tint: tint) } else { Plain(shape) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).help(help)
@@ -266,7 +266,7 @@ struct ToolsPanel: View {
 
     private func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         content().padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.08)))
+            .background(Plain(RoundedRectangle(cornerRadius: 14, style: .continuous)))
     }
 
     @ViewBuilder private var timer: some View {
@@ -296,7 +296,7 @@ struct ToolsPanel: View {
                     Button { countdown.start(minutes: Double(m)) } label: {
                         Text("\(m) min").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 28)
-                            .background(Capsule().fill(.white.opacity(0.12))).contentShape(Capsule())
+                            .background(Plain(Capsule(), amount: 1.5)).contentShape(Capsule())
                     }
                     .buttonStyle(.plain).accessibilityLabel(L("Temporizador de \(m) minutos", "\(m) minute timer"))
                 }

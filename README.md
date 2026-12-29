@@ -26,6 +26,8 @@ Prefer to check the code first? [Build it yourself](#build-from-source): it take
 
 Spotify, Music, a video in the browser. See the cover, play, pause, skip a few seconds, change track or drag the progress bar, without leaving what you are doing. Click the cover to open the app that is playing.
 
+Repeat the list or the track from the notch too: both in Music and YouTube Music, the list in Spotify, and the video in other sites open in Chrome or Brave. The button only shows in apps that allow it.
+
 <img src="docs/en/music.jpg" alt="Music controls open in the notch">
 
 Several apps playing at once? They show up together, in the closed notch and under the controls when it opens; the button next to the controls lists them all. Mute or change the volume of each one separately (macOS 14.2 or later). Each app can also play somewhere else, such as music on the speakers and a call on the headphones. Notch remembers both for the next time that app plays. You can also play or pause Spotify and Music at any time. macOS only lets other apps, such as browsers, be played or paused from here while they are the main source, usually the last one that started playing; otherwise the button opens the app. Chrome and Brave have no such limit: the first time you use their button, a short guide helps you turn on what is needed.
@@ -66,7 +68,7 @@ Screens without a notch get a small pill at the top center, with everything the 
 
 ### Looks the way you like
 
-Four themes, four backgrounds, accent color, cover shape, bar style, sizes and corners. Open it on hover or on click, with your own delays, speed and bounce. Swipe with two fingers to switch tab or track. In English and Portuguese.
+Five themes, five backgrounds, including Liquid Glass (Apple's own on macOS 26, the closest there is before that), accent color, cover shape, bar style, sizes and corners. Open it on hover or on click, with your own delays, speed and bounce. Swipe with two fingers to switch tab or track. In English and Portuguese.
 
 <img src="docs/en/themes.jpg" alt="The Cover, Disc, Plain and Glow themes">
 
@@ -111,7 +113,8 @@ git clone https://github.com/iM-lemoS/Notch.git && cd Notch && ./build.sh --inst
 | `Sources/Agenda.swift`, `Sources/CalendarPanel.swift` | Reading events and alerts; the calendar tab |
 | `Sources/Microphone.swift` | Microphone in use, and muting it |
 | `Sources/Arrivals.swift` | New screenshots and downloads |
-| `Sources/Style.swift` | The look of the windows |
+| `Sources/Style.swift`, `Sources/Glass.swift` | The look of the windows; the glass |
+| `Sources/Loop.swift` | Repeating the track or the list |
 | `Sources/Prompter.swift` | The teleprompter and the window for its text |
 | `Sources/Guide.swift` | The guide for what macOS or the browser needs |
 | `Sources/Settings.swift`, `Sources/Language.swift` | Settings; texts in both languages |

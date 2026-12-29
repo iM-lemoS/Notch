@@ -136,7 +136,7 @@ struct CalendarPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             Button(action: agenda.ask) {
                 Text(L("Mostrar os meus eventos", "Show my events")).font(.system(size: 11, weight: .semibold)).foregroundStyle(.black)
-                    .padding(.horizontal, 12).frame(height: 26).background(Capsule().fill(tint)).contentShape(Capsule())
+                    .padding(.horizontal, 12).frame(height: 26).background(Glass(Capsule(), tint: tint)).contentShape(Capsule())
             }
             .buttonStyle(.plain)
             Text(L("O macOS vai pedir acesso total aos calendários, porque não tem uma opção só de leitura. O Notch só lê os eventos.",
@@ -241,7 +241,7 @@ private struct EventRow: View {
             if event.link != nil, !event.isOver(at: now) {
                 Button { agenda.join(event) } label: {
                     Text(L("Entrar", "Join")).font(.system(size: 10, weight: .bold)).foregroundStyle(alerted ? .black : .white).fixedSize()
-                        .padding(.horizontal, 9).frame(height: 20).background(Capsule().fill(alerted ? tint : .white.opacity(0.16))).contentShape(Capsule())
+                        .padding(.horizontal, 9).frame(height: 20).background { if alerted { Glass(Capsule(), tint: tint) } else { Plain(Capsule(), amount: 1.8) } }.contentShape(Capsule())
                 }
                 .buttonStyle(.plain).help(L("Entrar na videochamada", "Join the video call"))
             }
@@ -250,7 +250,7 @@ private struct EventRow: View {
             }
         }
         .padding(.horizontal, 6).frame(height: event.allDay ? 26 : 36)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(alerted ? tint.opacity(0.18) : .white.opacity(hover ? 0.13 : 0.07)))
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(alerted ? 0.14 : 0))).background(Plain(RoundedRectangle(cornerRadius: 9, style: .continuous), amount: hover ? 1.5 : 1))
         .opacity(event.isOver(at: now) ? 0.5 : 1)
         .onHover { hover = $0 }
     }

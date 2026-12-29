@@ -441,7 +441,7 @@ struct ArrivalsStrip: View {
             buttons()
         }
         .padding(.leading, 12).padding(.trailing, 8).frame(height: strip.height - 8)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.08)))
+        .background(Plain(RoundedRectangle(cornerRadius: 12, style: .continuous)))
     }
 }
 
@@ -452,7 +452,7 @@ private struct PillButton: View {
     var body: some View {
         Button(action: action) {
             Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.black).fixedSize()
-                .padding(.horizontal, 10).frame(height: 22).background(Capsule().fill(tint)).contentShape(Capsule())
+                .padding(.horizontal, 10).frame(height: 22).background(Glass(Capsule(), tint: tint)).contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -481,7 +481,7 @@ private struct RecentItem: View {
             }
         }
         .frame(width: 66, height: 60)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.white.opacity(hover ? 0.12 : 0)))
+        .background(Plain(RoundedRectangle(cornerRadius: 9, style: .continuous), amount: hover ? 1 : 0))
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture { NSWorkspace.shared.open(url) }

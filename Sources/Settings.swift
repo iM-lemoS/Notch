@@ -6,7 +6,7 @@ struct Prefs: Codable, Equatable {
     enum Screens: String, Codable, CaseIterable { case all, builtIn, external }
     enum Trigger: String, Codable, CaseIterable { case hover, click }
     enum Swipe: String, Codable, CaseIterable { case tabs, tracks, off }
-    enum Background: String, Codable, CaseIterable { case black, glow, cover, color }
+    enum Background: String, Codable, CaseIterable { case glass, black, glow, cover, color }
     enum BarStyle: String, Codable, CaseIterable { case bars, equalizer, dots }
     enum ArtworkShape: String, Codable, CaseIterable { case rounded, square, circle }
 
@@ -34,8 +34,9 @@ struct Prefs: Codable, Equatable {
     var cornerRadius = 28.0
     var artworkTint = true
     var tint = [0.45, 0.85, 0.75]
-    var background = Background.glow
+    var background = Background.glass
     var backgroundStrength = 0.6
+    var glassOffered = true // whoever had the previous default moves to glass, once
     var barStyle = BarStyle.bars
     var artworkShape = ArtworkShape.rounded
     var artworkGlow = true
@@ -46,6 +47,7 @@ struct Prefs: Codable, Equatable {
     var showProgress = true
     var showTrackButtons = true
     var showSkipButtons = true
+    var showLoop = true
     var skipSeconds = 10
     var showVolume = true
     var showSources = true
@@ -91,6 +93,8 @@ struct Prefs: Codable, Equatable {
 
     /// Ready-made looks: they change appearance only, not behavior.
     static let themes: [(pt: String, en: String, apply: (inout Prefs) -> Void)] = [
+        ("Vidro", "Glass", { $0.background = .glass; $0.backgroundStrength = 0.6; $0.artworkTint = true; $0.artworkShape = .rounded
+            $0.artworkGlow = true; $0.border = false; $0.barStyle = .bars; $0.cornerRadius = 28; $0.progressHeight = 5 }),
         ("Brilho", "Glow", { $0.background = .glow; $0.backgroundStrength = 0.6; $0.artworkTint = true; $0.artworkShape = .rounded
             $0.artworkGlow = true; $0.border = false; $0.barStyle = .bars; $0.cornerRadius = 28; $0.progressHeight = 5 }),
         ("Capa", "Cover", { $0.background = .cover; $0.backgroundStrength = 0.9; $0.artworkTint = true; $0.artworkShape = .rounded
@@ -111,6 +115,7 @@ struct Prefs: Codable, Equatable {
               let base = try? JSONEncoder().encode(Prefs()),
               var merged = try? JSONSerialization.jsonObject(with: base) as? [String: Any] else { return Prefs() }
         merged.merge(saved) { $1 }
+        if saved["glassOffered"] == nil, saved["background"] as? String == Background.glow.rawValue { merged["background"] = Background.glass.rawValue }
         guard let json = try? JSONSerialization.data(withJSONObject: merged),
               let prefs = try? JSONDecoder().decode(Prefs.self, from: json), prefs.tint.count == 3 else { return Prefs() }
         return prefs
@@ -297,13 +302,14 @@ struct SettingsView: View {
             }
             Card(L("Fundo e cor", "Background and color")) {
                 Choice(L("Fundo", "Background"), $settings.prefs.background, [
+                    (Prefs.Background.glass, L("Vidro", "Glass")),
                     (Prefs.Background.black, L("Preto", "Black")),
                     (Prefs.Background.glow, L("Brilho", "Glow")),
                     (Prefs.Background.cover, L("Capa desfocada", "Blurred cover")),
                     (Prefs.Background.color, L("Cor em degradê", "Color gradient")),
                 ])
                 if settings.prefs.background != .black {
-                    slider(L("Intensidade", "Intensity"), $settings.prefs.backgroundStrength, 0.1...1, step: 0.05, percent)
+                    slider(settings.prefs.background == .glass ? L("Transparência", "Transparency") : L("Intensidade", "Intensity"), $settings.prefs.backgroundStrength, 0.1...1, step: 0.05, percent)
                 }
                 Toggle(L("Usar a cor da capa", "Use the cover's color"), isOn: $settings.prefs.artworkTint)
                 if !settings.prefs.artworkTint {
@@ -351,6 +357,7 @@ struct SettingsView: View {
                 Toggle(L("Artista", "Artist"), isOn: $settings.prefs.showArtist)
                 Toggle(L("Barra de progresso", "Progress bar"), isOn: $settings.prefs.showProgress)
                 if Mixer.canSetVolume { Toggle(L("Volume da app", "App volume"), isOn: $settings.prefs.showVolume) }
+                Toggle(L("Repetir, nas apps que deixam", "Repeat, in the apps that allow it"), isOn: $settings.prefs.showLoop)
                 Toggle(L("Anterior e seguinte", "Previous and next"), isOn: $settings.prefs.showTrackButtons)
                 Toggle(L("Recuar e avançar", "Skip back and forward"), isOn: $settings.prefs.showSkipButtons)
                 if settings.prefs.showSkipButtons {
@@ -434,7 +441,8 @@ struct SettingsView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 9).frame(height: 32)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(selected ? accent.opacity(0.18) : .white.opacity(hover ? 0.07 : 0)))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(accent.opacity(selected ? 0.16 : 0)))
+                .background { let shape = RoundedRectangle(cornerRadius: 10, style: .continuous); if selected { Glass(shape) } else { Plain(shape, amount: hover ? 0.8 : 0) } }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).onHover { hover = $0 }.accessibilityAddTraits(selected ? .isSelected : [])
