@@ -322,37 +322,33 @@ struct CallSettings: View {
     @ObservedObject var settings: Settings
 
     var body: some View {
-        Form {
-            Section {
+        Page {
+            Card(footer: L("O Notch só vê se o microfone está ligado: nunca o ouve. Ao silenciar, é o microfone do Mac que fica sem som, e a app da chamada não sabe disso.", "Notch only sees whether the microphone is on: it never listens. Muting silences the Mac's microphone, and the call app does not know about it.")) {
                 Toggle(L("Mostrar quando o microfone está ligado", "Show when the microphone is on"), isOn: $settings.prefs.callMode)
                 if settings.prefs.callMode {
                     Toggle(L("Pausar a música quando começa", "Pause the music when it starts"), isOn: $settings.prefs.pauseOnCall)
                 }
-            } footer: {
-                Text(L("O Notch só vê se o microfone está ligado: nunca o ouve. Ao silenciar, é o microfone do Mac que fica sem som, e a app da chamada não sabe disso.",
-                       "Notch only sees whether the microphone is on: it never listens. Muting silences the Mac's microphone, and the call app does not know about it."))
             }
             if settings.prefs.callMode {
-                Section {
+                Card(L("Apps a ignorar", "Apps to ignore"), footer: L("Útil para apps de ditado ou de gravação, que também usam o microfone.", "Useful for dictation or recording apps, which also use the microphone.")) {
                     ForEach(settings.prefs.ignoredMicrophoneApps, id: \.self) { id in
                         let app = SavedApps.find(id)
                         HStack(spacing: 8) {
                             Image(nsImage: app.icon).resizable().frame(width: 18, height: 18)
                             Text(app.name).lineLimit(1)
                             Spacer()
-                            Button { settings.prefs.ignoredMicrophoneApps.removeAll { $0 == id } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                                .buttonStyle(.plain).help(L("Deixar de ignorar", "Stop ignoring")).accessibilityLabel(L("Deixar de ignorar \(app.name)", "Stop ignoring \(app.name)"))
+                            RemoveButton(help: L("Deixar de ignorar", "Stop ignoring"), label: L("Deixar de ignorar \(app.name)", "Stop ignoring \(app.name)")) {
+                                settings.prefs.ignoredMicrophoneApps.removeAll { $0 == id }
+                            }
                         }
                     }
-                    Menu(L("Ignorar uma app aberta…", "Ignore an open app…")) {
+                    Menu {
                         ForEach(open, id: \.id) { app in Button(app.name) { settings.prefs.ignoredMicrophoneApps.append(app.id) } }
-                    }
-                } header: { Text(L("Apps a ignorar", "Apps to ignore")) } footer: {
-                    Text(L("Útil para apps de ditado ou de gravação, que também usam o microfone.", "Useful for dictation or recording apps, which also use the microphone."))
+                    } label: { MenuFace(text: L("Ignorar uma app aberta…", "Ignore an open app…")) }
+                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 }
             }
         }
-        .formStyle(.grouped)
     }
 
     private var open: [(id: String, name: String)] {

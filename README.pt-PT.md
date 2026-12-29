@@ -52,7 +52,11 @@ Um temporizador que continua a contar no notch fechado, volume, saída de som, u
 
 ### Um teleponto por baixo da câmara
 
-Cola um texto, ou arrasta um ficheiro `.txt` ou `.md`, e ele vai subindo mesmo por baixo da câmara, para leres a olhar quase para ela. Escolhes a velocidade, o tamanho e a largura. Passa o rato por cima para fazer pausa e desliza com dois dedos para andar para trás ou para a frente. Se partilhares o ecrã inteiro, os outros podem ver o texto: partilha só uma janela.
+Cola um texto, ou arrasta um ficheiro `.txt` ou `.md`, e ele vai subindo mesmo por baixo da câmara, para leres a olhar quase para ela. Escolhes a velocidade, o tamanho e a largura. Passa o rato por cima para fazer pausa e desliza com dois dedos para andar para trás ou para a frente. Ou desliga o andamento automático e faz tu o scroll do texto. Se partilhares o ecrã inteiro, os outros podem ver o texto: partilha só uma janela.
+
+### Dá-te o que acabou de chegar
+
+Fazes uma captura de ecrã ou acaba um download, e o notch fechado mostra-o durante uns segundos. Abres e o ficheiro está lá, pronto a arrastar, enviar por AirDrop ou guardar na prateleira. Os últimos cinco ficam durante uma hora. O ficheiro nunca sai da pasta dele. Vem desligado; liga-se no separador Ficheiros.
 
 ### Funciona em todos os ecrãs
 
@@ -78,7 +82,7 @@ O Notch não faz ligações à internet por si nem recolhe nada. As definições
 | Controlar o Chrome ou o Brave | Pôr os vídeos deles a tocar ou em pausa com outra app a tocar. Só pede quando usas o botão deles pela primeira vez. O Notch guia-te depois para ligares Visualização → Programador → Permitir JavaScript de eventos Apple no browser. Com isso ligado, qualquer app que autorizes a controlar o browser pode ler e alterar as páginas onde tens sessão iniciada; o Notch só mexe no vídeo e no áudio | Só dá para pôr vídeos do browser a tocar ou em pausa enquanto ele for a fonte principal |
 | Gravação do áudio do sistema | O macOS não tem volume por app, por isso o Notch silencia a app e volta a tocar o som dela com o volume que escolheste. Só pede quando mudas o volume ou a saída de uma app pela primeira vez; nada é guardado | Não dá para mudar o volume de cada app; o resto funciona |
 | Acesso total aos calendários | Mostrar os teus eventos e avisar antes de começarem. O macOS não tem uma opção só de leitura; o Notch nunca cria nem altera eventos. Só pede quando clicas em "Mostrar os meus eventos" | O calendário mostra o mês, sem eventos nem avisos |
-| Acesso a uma pasta | Mostrar a pré-visualização dos ficheiros que lá deixaste | Vês um ícone genérico |
+| Acesso a uma pasta | Mostrar a pré-visualização dos ficheiros da prateleira e, se ligares essa opção, as capturas e os downloads novos. O Notch só vê os nomes do que chega | Vês um ícone genérico, e não aparecem ficheiros novos dessa pasta |
 
 ## Convém saber
 
@@ -106,6 +110,8 @@ git clone https://github.com/iM-lemoS/Notch.git && cd Notch && ./build.sh --inst
 | `Sources/Mixer.swift`, `Sources/Browser.swift` | As apps que estão a tocar e o volume de cada uma; vídeos no browser |
 | `Sources/Agenda.swift`, `Sources/CalendarPanel.swift` | Leitura dos eventos e avisos; o separador do calendário |
 | `Sources/Microphone.swift` | Microfone em uso, e silenciá-lo |
+| `Sources/Arrivals.swift` | Capturas e downloads novos |
+| `Sources/Style.swift` | O visual das janelas |
 | `Sources/Prompter.swift` | O teleponto e a janela do texto dele |
 | `Sources/Guide.swift` | O guia para o que o macOS ou o browser precisam |
 | `Sources/Settings.swift`, `Sources/Language.swift` | Definições; textos nas duas línguas |

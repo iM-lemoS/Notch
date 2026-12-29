@@ -1,3 +1,6 @@
 "NSAppleEventsUsageDescription" = "Para reproduzir, pausar e saltar nas apps que controlas no notch.";
 "NSAudioCaptureUsageDescription" = "Para mudar o volume de cada app em separado. Nada é gravado nem guardado.";
 "NSCalendarsFullAccessUsageDescription" = "Para mostrar os teus eventos no notch e avisar antes de começarem. O Notch só os lê.";
+"NSDownloadsFolderUsageDescription" = "Para mostrar no notch os downloads acabados de chegar. O Notch não os copia, move nem envia.";
+"NSDesktopFolderUsageDescription" = "Para mostrar no notch as capturas de ecrã acabadas de fazer. O Notch não as copia, move nem envia.";
+"NSDocumentsFolderUsageDescription" = "Para mostrar no notch os ficheiros acabados de chegar a esta pasta. O Notch não os copia, move nem envia.";

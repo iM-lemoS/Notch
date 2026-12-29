@@ -32,7 +32,7 @@ final class Prompter: ObservableObject {
         self.defaults = defaults
         self.now = now
         text = defaults.string(forKey: Prompter.key) ?? ""
-        observer = settings.$prefs.map { [$0.promptSpeed, $0.promptSize, $0.promptWidth] }.removeDuplicates().dropFirst()
+        observer = settings.$prefs.map { [$0.promptSpeed, $0.promptSize, $0.promptWidth, $0.promptManual ? 1 : 0] }.removeDuplicates().dropFirst()
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.changedOptions() }
     }
 
@@ -41,7 +41,9 @@ final class Prompter: ObservableObject {
     static func words(_ text: String) -> Int { text.split { $0.isWhitespace }.filter { $0.contains { $0.isLetter || $0.isNumber } }.count }
     static func duration(_ text: String, speed: Double) -> Double { max(Double(words(text)) / max(speed, 1) * 60, 1) }
 
-    var moving: Bool { phase == .running && !held }
+    /// The user moves the text, with two fingers over it.
+    @Published private(set) var manual = false
+    var moving: Bool { phase == .running && !held && !manual }
 
     func progress(at date: Date) -> Double {
         moving ? min(anchor.progress + max(date.timeIntervalSince(anchor.date), 0) / duration, 1) : anchor.progress
@@ -62,7 +64,7 @@ final class Prompter: ObservableObject {
         let wait: Double
         switch phase {
         case .counting: wait = countEnd.timeIntervalSince(now())
-        case .running where !held: wait = remaining(at: now())
+        case .running where moving: wait = remaining(at: now())
         default: return
         }
         let timer = Timer(timeInterval: max(wait, 0.01), repeats: false) { [weak self] _ in self?.arrived() }
@@ -91,10 +93,11 @@ final class Prompter: ObservableObject {
         duration = Prompter.duration(text, speed: settings.prefs.promptSpeed)
         anchor = (0, now())
         held = false
-        let wait = settings.prefs.promptCountdown ? 3.0 : 0.6 // time to look up
+        manual = settings.prefs.promptManual
+        let wait = manual ? 0 : settings.prefs.promptCountdown ? 3.0 : 0.6 // time to look up
         countEnd = now().addingTimeInterval(wait)
         let first = phase == .idle
-        phase = .counting
+        phase = manual ? .running : .counting
         schedule()
         if first { began() }
     }
@@ -118,7 +121,7 @@ final class Prompter: ObservableObject {
         guard phase == .running || phase == .finished, lines.count > 1 else { return }
         let date = now()
         anchor = (min(max(progress(at: date) + count / Double(lines.count - 1), 0), 1), date)
-        if phase == .finished, anchor.progress < 1 { phase = .running }
+        if phase == .finished, manual || anchor.progress < 1 { phase = .running }
         objectWillChange.send()
         schedule()
     }
@@ -126,7 +129,10 @@ final class Prompter: ObservableObject {
     private func changedOptions() {
         guard phase != .idle else { return }
         layout()
-        keepingPlace { duration = Prompter.duration(text, speed: settings.prefs.promptSpeed) }
+        keepingPlace {
+            duration = Prompter.duration(text, speed: settings.prefs.promptSpeed)
+            manual = settings.prefs.promptManual
+        }
     }
 
     // MARK: Lines
@@ -213,12 +219,12 @@ struct PrompterView: View {
                 Spacer(minLength: 0)
                 TimelineView(.periodic(from: .now, by: 0.5)) { _ in
                     HStack(spacing: 4) {
-                        if prompter.held { Image(systemName: "pause.fill").font(.system(size: 8)) }
-                        Text(Countdown.text(prompter.remaining(at: Date())))
+                        if prompter.held, !prompter.manual { Image(systemName: "pause.fill").font(.system(size: 8)) }
+                        Text(prompter.manual ? "\(Int((prompter.progress(at: Date()) * 100).rounded()))%" : Countdown.text(prompter.remaining(at: Date())))
                     }
                 }
-                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(prompter.held ? tint : .white.opacity(0.6))
-                .accessibilityLabel(L("Tempo que falta", "Time left"))
+                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(prompter.held && !prompter.manual ? tint : .white.opacity(0.6))
+                .accessibilityLabel(prompter.manual ? L("Texto já lido", "Text read so far") : L("Tempo que falta", "Time left"))
             }
             .padding(.horizontal, 12).frame(height: header)
             ZStack(alignment: .top) {
@@ -269,7 +275,10 @@ final class PrompterWindow: NSObject, NSWindowDelegate {
     private let settings: Settings
     private var window: NSWindow?
 
-    init(prompter: Prompter, settings: Settings) {
+    private let media: Media
+
+    init(prompter: Prompter, settings: Settings, media: Media) {
+        self.media = media
         self.prompter = prompter
         self.settings = settings
         super.init()
@@ -281,10 +290,11 @@ final class PrompterWindow: NSObject, NSWindowDelegate {
     private func show() {
         prompter.stop()
         if window == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: PrompterEditor(prompter: prompter, settings: settings)))
+            let window = NSWindow(contentViewController: NSHostingController(rootView: NotchStyled(media: media, settings: settings) { [prompter, settings] in PrompterEditor(prompter: prompter, settings: settings) }))
             window.styleMask = [.titled, .closable, .resizable]
-            window.setContentSize(NSSize(width: 520, height: 520))
-            window.contentMinSize = NSSize(width: 460, height: 420)
+            window.styleLikeNotch()
+            window.setContentSize(NSSize(width: 540, height: 640))
+            window.contentMinSize = NSSize(width: 500, height: 520)
             window.isReleasedWhenClosed = false
             window.center()
             self.window = window
@@ -304,6 +314,7 @@ private struct PrompterEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            Text(L("Teleponto", "Teleprompter")).font(.system(size: 20, weight: .bold)).foregroundStyle(.white).padding(.leading, 4)
             PromptText(text: $prompter.text, load: load)
                 .overlay(alignment: .topLeading) {
                     if prompter.text.isEmpty {
@@ -311,24 +322,25 @@ private struct PrompterEditor: View {
                             .foregroundStyle(.tertiary).padding(.horizontal, 13).padding(.vertical, 10).allowsHitTesting(false)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(.quaternary) }
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.08)))
             HStack {
                 Button(L("Abrir ficheiro…", "Open file…"), action: pick)
                 Button(L("Apagar texto", "Clear text")) { prompter.text = "" }.disabled(prompter.text.isEmpty)
                 Spacer()
                 if refused { Text(L("Só ficheiros .txt e .md", "Only .txt and .md files")).foregroundStyle(.orange) } else if prompter.canStart {
                     let words = Prompter.words(prompter.text)
-                    Text((words == 1 ? L("1 palavra", "1 word") : L("\(words) palavras", "\(words) words")) + " · " + Countdown.text(Prompter.duration(prompter.text, speed: settings.prefs.promptSpeed)))
+                    Text((words == 1 ? L("1 palavra", "1 word") : L("\(words) palavras", "\(words) words")) + (settings.prefs.promptManual ? "" : " · " + Countdown.text(Prompter.duration(prompter.text, speed: settings.prefs.promptSpeed))))
                         .foregroundStyle(.secondary).monospacedDigit()
                 }
             }
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-                row(L("Velocidade", "Speed"), $settings.prefs.promptSpeed, 60...240, 5) { L("\($0) palavras/min", "\($0) words/min") }
+            Card {
+                Choice(L("Andamento", "Scrolling"), $settings.prefs.promptManual, [(false, L("Automático", "Automatic")), (true, L("Faço eu scroll", "I scroll myself"))])
+                row(L("Velocidade", "Speed"), $settings.prefs.promptSpeed, 60...240, 5) { L("\($0) palavras/min", "\($0) words/min") }.disabled(settings.prefs.promptManual)
                 row(L("Tamanho da letra", "Text size"), $settings.prefs.promptSize, 16...36, 1) { "\($0) pt" }
                 row(L("Largura", "Width"), $settings.prefs.promptWidth, 340...600, 10) { "\($0) pt" }
+                Toggle(L("Contagem 3, 2, 1 antes de começar", "Count 3, 2, 1 before starting"), isOn: $settings.prefs.promptCountdown).disabled(settings.prefs.promptManual)
             }
-            Toggle(L("Contagem 3, 2, 1 antes de começar", "Count 3, 2, 1 before starting"), isOn: $settings.prefs.promptCountdown)
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 Text(L("Se partilhares o ecrã inteiro, os outros podem ver o texto. Partilha só uma janela.",
@@ -337,23 +349,21 @@ private struct PrompterEditor: View {
             }
             .font(.system(size: 11)).foregroundStyle(.secondary)
             HStack {
-                Text(L("Passa o rato por cima para fazer pausa; com dois dedos, anda para trás ou para a frente.", "Hover over it to pause; swipe with two fingers to go back or forward."))
+                Text(settings.prefs.promptManual
+                     ? L("Com o rato por cima do texto, faz scroll para o fazer andar.", "With the pointer over the text, scroll to move it.")
+                     : L("Passa o rato por cima para fazer pausa; com dois dedos, anda para trás ou para a frente.", "Hover over it to pause; swipe with two fingers to go back or forward."))
                     .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button(L("Começar", "Start"), action: prompter.start).buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: .command).disabled(!prompter.canStart)
+                Button(L("Começar", "Start"), action: prompter.start).buttonStyle(.notchMain).keyboardShortcut(.return, modifiers: .command).disabled(!prompter.canStart)
             }
         }
-        .padding(18)
-        .frame(minWidth: 460, minHeight: 420)
+        .padding(.horizontal, 20).padding(.top, 40).padding(.bottom, 18)
+        .frame(minWidth: 500, minHeight: 520)
+        .ignoresSafeArea()
     }
 
     private func row(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double, _ text: @escaping (Int) -> String) -> some View {
-        GridRow {
-            Text(title)
-            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = ($0 / step).rounded() * step }), in: range)
-                .labelsHidden().accessibilityLabel(title)
-            Text(text(Int(value.wrappedValue))).monospacedDigit().foregroundStyle(.secondary).frame(width: 110, alignment: .trailing)
-        }
+        Row(title) { Dial(title: title, value: value, range: range, step: step, width: 180, room: 104) { text(Int($0)) } }
     }
 
     private func load(_ url: URL) { refused = !prompter.load(url) }
@@ -398,6 +408,10 @@ private struct PromptText: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let view = TextView(frame: .zero)
         view.isRichText = false
+        view.drawsBackground = false
+        view.textColor = .white
+        view.insertionPointColor = .white
+        view.appearance = NSAppearance(named: .darkAqua)
         view.allowsUndo = true
         view.font = .systemFont(ofSize: 14)
         view.textContainerInset = NSSize(width: 8, height: 10)
@@ -411,6 +425,7 @@ private struct PromptText: NSViewRepresentable {
         view.string = text
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
         scroll.documentView = view
         return scroll
     }

@@ -12,6 +12,7 @@ final class NotchPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
+        appearance = NSAppearance(named: .darkAqua) // for the menus it opens
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         ignoresMouseEvents = true
@@ -204,12 +205,15 @@ final class NotchController {
     }
 
     private func open() {
+        let news = hub.live.top == .arrival
         if hub.media.track != nil { state.tab = .music }
         state.choosing = nil
         state.showToday()
         hub.agenda.updateAccess()
         // What the closed notch was showing: the event that is starting, with the button to join.
         if hub.agenda.alert?.urgent == true { state.tab = .calendar }
+        if news { state.tab = .shelf }
+        hub.arrivals.opened()
         if settings.prefs.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
         state.expanded = true
         panel.ignoresMouseEvents = false
@@ -291,8 +295,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hub.audio.start()
         hub.mixer.start()
         hub.agenda.start()
-        guideWindow = GuideWindow(guide: hub.guide)
-        let editor = PrompterWindow(prompter: hub.prompter, settings: settings)
+        hub.arrivals.start()
+        guideWindow = GuideWindow(guide: hub.guide, media: hub.media, settings: settings)
+        let editor = PrompterWindow(prompter: hub.prompter, settings: settings, media: hub.media)
         prompterWindow = editor
         hub.prompter.began = { [weak self, weak editor] in
             guard let self else { return }
@@ -349,6 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hub.mixer.restoreMutes(all: true)
         hub.microphone.stop()
         hub.media.stop()
+        hub.arrivals.stop()
     }
 
     private func dragEvent(_ type: NSEvent.EventType) {
@@ -451,6 +457,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let menu = NSMenu()
         items().forEach(menu.addItem)
+        menu.appearance = NSAppearance(named: .darkAqua)
         statusItem.menu = menu
 
         // Main menu: only so the shortcuts (⌘W, ⌘Q) work in the settings window.
@@ -473,10 +480,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() {
         if settingsWindow == nil {
-            let view = SettingsView(settings: settings, agenda: hub.agenda) { [weak self] in self?.notches.values.forEach { $0.preview() } }
+            let view = NotchStyled(media: hub.media, settings: settings) { [settings, hub] in
+                SettingsView(settings: settings, agenda: hub.agenda) { [weak self] in self?.notches.values.forEach { $0.preview() } }
+            }
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
             window.title = L("Definições do Notch", "Notch Settings")
             window.styleMask = [.titled, .closable]
+            window.styleLikeNotch()
+            window.setContentSize(SettingsView.size)
             window.isReleasedWhenClosed = false
             window.center()
             settingsWindow = window

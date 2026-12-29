@@ -10,6 +10,7 @@ final class Guide: ObservableObject {
         case automation(AudioSource)   // Spotify and Music
         case browser(AudioSource)      // Chrome and Brave
         case calendar                  // events
+        case folders([URL])            // files that have just arrived
     }
 
     @Published private(set) var need: Need?
@@ -55,6 +56,7 @@ final class Guide: ObservableObject {
         let pane = switch need {
         case .capture: "Privacy_AudioCapture"
         case .calendar: "Privacy_Calendars"
+        case .folders: "Privacy_FilesAndFolders"
         default: "Privacy_Automation"
         }
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
@@ -74,6 +76,15 @@ final class Guide: ObservableObject {
             if CapturePermission.status == .granted { finish() }
         case .calendar:
             if Agenda.systemAccess == .allowed { finish() }
+        case .folders(let urls):
+            checking = true
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let open = urls.allSatisfy { FolderWatcher.list($0).0 != .denied }
+                DispatchQueue.main.async {
+                    self?.checking = false
+                    if open, self?.need == need { self?.finish() }
+                }
+            }
         case .automation(let source):
             guard !source.app.isTerminated, let id = source.app.bundleIdentifier else { return close() }
             checking = true
@@ -120,8 +131,12 @@ final class GuideWindow {
     private var observer: AnyCancellable?
     private var closed: NSObjectProtocol?
 
-    init(guide: Guide) {
+    private let media: Media, settings: Settings
+
+    init(guide: Guide, media: Media, settings: Settings) {
         self.guide = guide
+        self.media = media
+        self.settings = settings
         observer = guide.$need.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] need in
             need == nil ? self?.panel?.orderOut(nil) : self?.show()
         }
@@ -140,10 +155,9 @@ final class GuideWindow {
     }
 
     private func make() -> NSPanel {
-        let panel = NSPanel(contentViewController: NSHostingController(rootView: GuideView(guide: guide)))
+        let panel = NSPanel(contentViewController: NSHostingController(rootView: NotchStyled(media: media, settings: settings) { [guide] in GuideView(guide: guide) }))
         panel.styleMask = [.titled, .closable, .nonactivatingPanel, .fullSizeContentView]
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
+        panel.styleLikeNotch()
         panel.title = "Notch"
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -159,6 +173,7 @@ final class GuideWindow {
 
 struct GuideView: View {
     @ObservedObject var guide: Guide
+    @Environment(\.accent) private var accent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -178,6 +193,13 @@ struct GuideView: View {
                             settingsButton
                         }
                         note(L("O macOS chama-lhe acesso total porque não tem uma opção só de leitura. O Notch só lê os eventos: não cria nem altera nada.", "macOS calls it full access because it has no read-only option. Notch only reads the events: it does not create or change anything."))
+                    case .folders(let urls):
+                        row(0, L("Dá acesso ao Notch", "Give Notch access")) {
+                            let names = urls.map(Arrivals.name).formatted(.list(type: .and).locale(Locale(identifier: Language.isPortuguese ? "pt_PT" : "en_US")))
+                            text(L("Nas Definições do Sistema, procura **Notch** e liga: **\(names)**.", "In System Settings, find **Notch** and turn on: **\(names)**."))
+                            settingsButton
+                        }
+                        note(L("O Notch só vê que ficheiros chegam. Não os copia, move nem envia.", "Notch only sees which files arrive. It does not copy, move or send them."))
                     case .automation(let source):
                         row(0, L("Liga \(source.name) na lista", "Turn \(source.name) on in the list")) {
                             text(L("Nas Definições do Sistema, procura **Notch** e liga **\(source.name)**.", "In System Settings, find **Notch** and turn on **\(source.name)**."))
@@ -213,7 +235,7 @@ struct GuideView: View {
 
     private func icon(_ need: Guide.Need) -> NSImage {
         switch need {
-        case .capture, .calendar: NSApp.applicationIconImage
+        case .capture, .calendar, .folders: NSApp.applicationIconImage
         case .automation(let source), .browser(let source): source.app.icon ?? NSApp.applicationIconImage
         }
     }
@@ -222,6 +244,7 @@ struct GuideView: View {
         switch need {
         case .capture: L("Mudar o volume de cada app", "Change the volume of each app")
         case .calendar: L("Mostrar os teus eventos", "Show your events")
+        case .folders: L("Mostrar os ficheiros novos", "Show new files")
         case .automation(let source), .browser(let source): L("Controlar \(source.name) no notch", "Control \(source.name) from the notch")
         }
     }
@@ -235,11 +258,11 @@ struct GuideView: View {
                 settingsButton
             } else {
                 text(L("O macOS vai perguntar se o Notch pode controlar o \(source.name). Escolhe **Permitir**.", "macOS will ask if Notch can control \(source.name). Choose **Allow**."))
-                Button(L("Ativar", "Turn on"), action: guide.allowBrowser).buttonStyle(.borderedProminent)
+                Button(L("Ativar", "Turn on"), action: guide.allowBrowser).buttonStyle(.notchMain)
             }
         }
         row(1, L("Ligar a opção no \(source.name)", "Turn on the option in \(source.name)")) {
-            Button(L("Ir para o \(source.name)", "Go to \(source.name)")) { source.show() }.buttonStyle(.borderedProminent)
+            Button(L("Ir para o \(source.name)", "Go to \(source.name)")) { source.show() }.buttonStyle(.notchMain)
             text(L("Depois, na barra de menus **no topo do ecrã**, ao lado do símbolo da Apple:", "Then, in the menu bar **at the top of the screen**, next to the Apple symbol:"))
             VStack(alignment: .leading, spacing: 6) {
                 choice(L("Clica em", "Click"), menu[0], "chevron.down")
@@ -257,12 +280,13 @@ struct GuideView: View {
 
     private func done(_ need: Guide.Need) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 24)).foregroundStyle(.green)
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 24)).foregroundStyle(accent)
             VStack(alignment: .leading, spacing: 2) {
                 Text(L("Tudo pronto!", "All set!")).font(.system(size: 13, weight: .semibold))
                 switch need {
                 case .capture: text(L("Já podes mudar o volume de cada app no notch.", "You can now change the volume of each app from the notch."))
                 case .calendar: text(L("Os teus eventos já aparecem no notch.", "Your events now show in the notch."))
+                case .folders: text(L("Os ficheiros novos já aparecem no notch.", "New files now show in the notch."))
                 case .automation(let source), .browser(let source):
                     text(L("Já podes pôr \(source.name) a tocar ou em pausa no notch.", "You can now play and pause \(source.name) from the notch."))
                 }
@@ -276,10 +300,10 @@ struct GuideView: View {
         HStack(alignment: .top, spacing: 10) {
             ZStack {
                 if guide.step > index {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(.green)
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(accent)
                 } else {
-                    Circle().fill(guide.step == index ? Color.accentColor : Color.secondary.opacity(0.25))
-                    Text("\(index + 1)").font(.system(size: 11, weight: .bold)).foregroundStyle(guide.step == index ? .white : .secondary)
+                    Circle().fill(guide.step == index ? accent : Color.white.opacity(0.15))
+                    Text("\(index + 1)").font(.system(size: 11, weight: .bold)).foregroundStyle(guide.step == index ? .black : .white.opacity(0.6))
                 }
             }
             .frame(width: 20, height: 20)
@@ -298,12 +322,12 @@ struct GuideView: View {
                 Image(systemName: symbol).font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.09)))
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.12)))
         }
     }
 
     private var settingsButton: some View {
-        Button(L("Abrir Definições do Sistema", "Open System Settings"), action: guide.openPrivacySettings).buttonStyle(.borderedProminent)
+        Button(L("Abrir Definições do Sistema", "Open System Settings"), action: guide.openPrivacySettings).buttonStyle(.notchMain)
     }
 
     private func text(_ markdown: String) -> some View {

@@ -52,7 +52,11 @@ A timer that keeps counting in the closed notch, volume, sound output, a switch 
 
 ### A teleprompter under the camera
 
-Paste a text, or drop in a `.txt` or `.md` file, and it rolls up right below the camera, so you can read it while looking almost at the lens. Choose the speed, size and width. Hover to pause, swipe with two fingers to go back or forward. If you share your whole screen, others may see the text: share just one window.
+Paste a text, or drop in a `.txt` or `.md` file, and it rolls up right below the camera, so you can read it while looking almost at the lens. Choose the speed, size and width. Hover to pause, swipe with two fingers to go back or forward. Or turn off the automatic scrolling and move the text yourself. If you share your whole screen, others may see the text: share just one window.
+
+### Hands you what has just arrived
+
+Take a screenshot or finish a download, and the closed notch shows it for a few seconds. Open it and the file is there, ready to drag, send by AirDrop or keep on the shelf. The last five stay for an hour. The file never leaves its folder. This is off until you turn it on in the Files tab.
 
 ### Works on every display
 
@@ -78,7 +82,7 @@ Notch makes no network connections of its own and collects nothing. Settings and
 | Control of Chrome or Brave | To play and pause their videos while another app is playing. Asked only when you first use their button. Notch then guides you to turn on View → Developer → Allow JavaScript from Apple Events in the browser. With that on, any app you allow to control the browser can read and change pages where you are signed in; Notch only touches video and audio | Browser videos can only be played or paused while the browser is the main source |
 | System audio recording | macOS has no volume per app, so Notch silences the app and plays its sound again at the volume you chose. Asked only the first time you change the volume or output of one app; nothing is saved | The volume of each app cannot be changed; everything else works |
 | Full access to your calendars | To show your events and tell you before they start. macOS has no read-only option; Notch never creates or changes events. Asked only when you click "Show my events" | The calendar shows the month without events or alerts |
-| Access to a folder | To show previews of files you left on the shelf | You see a generic icon |
+| Access to a folder | To show previews of files you left on the shelf, and new screenshots and downloads if you turn that on. Notch only looks at the names of what arrives | You see a generic icon, and no new files from that folder |
 
 ## Good to know
 
@@ -106,6 +110,8 @@ git clone https://github.com/iM-lemoS/Notch.git && cd Notch && ./build.sh --inst
 | `Sources/Mixer.swift`, `Sources/Browser.swift` | The apps that are playing and the volume of each one; videos in the browser |
 | `Sources/Agenda.swift`, `Sources/CalendarPanel.swift` | Reading events and alerts; the calendar tab |
 | `Sources/Microphone.swift` | Microphone in use, and muting it |
+| `Sources/Arrivals.swift` | New screenshots and downloads |
+| `Sources/Style.swift` | The look of the windows |
 | `Sources/Prompter.swift` | The teleprompter and the window for its text |
 | `Sources/Guide.swift` | The guide for what macOS or the browser needs |
 | `Sources/Settings.swift`, `Sources/Language.swift` | Settings; texts in both languages |

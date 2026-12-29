@@ -69,9 +69,16 @@ struct Prefs: Codable, Equatable {
     var promptSize = 22.0
     var promptWidth = 380.0
     var promptCountdown = true
+    var promptManual = false // moved by hand, with two fingers
     // Files and tools
     var showShelf = true
     var openOnDrag = true
+    var arrivals = false // off until the user says so: it needs access to folders
+    var arrivalsInvite = true
+    var arriveScreenshots = true
+    var arriveDownloads = true
+    var arriveFolder = ""
+    var arriveIconOnly = false
     var showTools = true
     var compactTimer = true
     var timerSound = true
@@ -143,52 +150,104 @@ final class Settings: ObservableObject {
 }
 
 struct SettingsView: View {
+    static let size = NSSize(width: 760, height: 580)
     @ObservedObject var settings: Settings
     var agenda: Agenda
     var preview: () -> Void
     @LocalState private var login = SMAppService.mainApp.status == .enabled
     @LocalState private var loginError: String?
+    @LocalState var section = Section.general
 
     var body: some View {
-        TabView {
-            general.tabItem { Label(L("Geral", "General"), systemImage: "gearshape") }
-            motion.tabItem { Label(L("Abrir e fechar", "Open and close"), systemImage: "arrow.up.and.down") }
-            look.tabItem { Label(L("Aspeto", "Look"), systemImage: "paintbrush") }
-            controls.tabItem { Label(L("Música", "Music"), systemImage: "music.note") }
-            CalendarSettings(settings: settings, agenda: agenda).tabItem { Label(L("Calendário", "Calendar"), systemImage: "calendar") }
-            CallSettings(settings: settings).tabItem { Label(L("Chamadas", "Calls"), systemImage: "mic") }
-            tools.tabItem { Label(L("Ficheiros e ferramentas", "Files and tools"), systemImage: "tray.full") }
+        HStack(spacing: 0) {
+            sidebar
+            VStack(alignment: .leading, spacing: 14) {
+                Text(section.name).font(.system(size: 20, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 26).padding(.top, 26).accessibilityAddTraits(.isHeader)
+                Group {
+                    switch section {
+                    case .general: general
+                    case .motion: motion
+                    case .look: look
+                    case .music: controls
+                    case .calendar: CalendarSettings(settings: settings, agenda: agenda)
+                    case .calls: CallSettings(settings: settings)
+                    case .tools: tools
+                    }
+                }
+                .id(section) // each one starts at the top
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(.top, 8)
-        .frame(width: 600, height: 540)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+    }
+
+    enum Section: CaseIterable {
+        case general, motion, look, music, calendar, calls, tools
+        var name: String {
+            switch self {
+            case .general: L("Geral", "General")
+            case .motion: L("Abrir e fechar", "Open and close")
+            case .look: L("Aspeto", "Look")
+            case .music: L("Música", "Music")
+            case .calendar: L("Calendário", "Calendar")
+            case .calls: L("Chamadas", "Calls")
+            case .tools: L("Ficheiros e ferramentas", "Files and tools")
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .general: "gearshape.fill"
+            case .motion: "arrow.up.and.down"
+            case .look: "paintbrush.fill"
+            case .music: "music.note"
+            case .calendar: "calendar"
+            case .calls: "mic.fill"
+            case .tools: "tray.full.fill"
+            }
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Section.allCases, id: \.self) { item in SidebarItem(item: item, selected: item == section) { section = item } }
+            Spacer()
+            HStack(spacing: 8) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 26, height: 26)
+                Text("Notch \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")").font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.5))
+            }
+            .padding(.leading, 8)
+        }
+        .padding(.top, 52).padding(.bottom, 18).padding(.horizontal, 12)
+        .frame(width: 208)
+        .background(.white.opacity(0.045))
+        .overlay(alignment: .trailing) { Rectangle().fill(.white.opacity(0.07)).frame(width: 1) }
     }
 
     private var general: some View {
-        Form {
-            Section {
+        Page {
+            Card(footer: L("Sem o ícone, chegas aqui pela roda dentada no notch ou abrindo o Notch outra vez.", "Without the icon, get here from the gear in the notch or by opening Notch again.")) {
                 Toggle(L("Abrir ao iniciar sessão", "Open at login"), isOn: Binding(get: { login }, set: setLogin))
                 if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
                 Toggle(L("Mostrar ícone na barra de menus", "Show menu bar icon"), isOn: $settings.prefs.menuBarIcon)
-            } footer: {
-                Text(L("Sem o ícone, chegas aqui pela roda dentada no notch ou abrindo o Notch outra vez.", "Without the icon, get here from the gear in the notch or by opening Notch again."))
             }
-            Section {
-                Picker(L("Idioma", "Language"), selection: $settings.prefs.language) {
-                    Text(L("Do sistema", "System")).tag(Language.system)
-                    Text("Português").tag(Language.pt)
-                    Text("English").tag(Language.en)
-                }
+            Card {
+                Choice(L("Idioma", "Language"), $settings.prefs.language, [
+                    (Language.system, L("Do sistema", "System")),
+                    (Language.pt, "Português"),
+                    (Language.en, "English"),
+                ])
             }
-            Section {
-                Picker(L("Mostrar em", "Show on"), selection: $settings.prefs.screens) {
-                    Text(L("Todos os ecrãs", "All displays")).tag(Prefs.Screens.all)
-                    Text(L("Só no ecrã do Mac", "Mac display only")).tag(Prefs.Screens.builtIn)
-                    Text(L("Só nos ecrãs externos", "External displays only")).tag(Prefs.Screens.external)
-                }
+            Card {
+                Choice(L("Mostrar em", "Show on"), $settings.prefs.screens, [
+                    (Prefs.Screens.all, L("Todos os ecrãs", "All displays")),
+                    (Prefs.Screens.builtIn, L("Só no ecrã do Mac", "Mac display only")),
+                    (Prefs.Screens.external, L("Só nos ecrãs externos", "External displays only")),
+                ])
                 Toggle(L("Esconder a pílula em ecrã inteiro", "Hide the pill in full screen"), isOn: $settings.prefs.hideInFullscreen)
                 Toggle(L("Esconder quando está em pausa", "Hide while paused"), isOn: $settings.prefs.hideWhenPaused)
             }
-            Section {
+            Card {
                 HStack {
                     Button(L("Repor predefinições", "Restore defaults")) { settings.prefs = Prefs() }
                     Spacer()
@@ -196,82 +255,82 @@ struct SettingsView: View {
                 }
             }
         }
-        .formStyle(.grouped)
     }
 
     private var motion: some View {
-        Form {
-            Section {
-                Picker(L("Abrir", "Open"), selection: $settings.prefs.trigger) {
-                    Text(L("Ao passar o rato", "On hover")).tag(Prefs.Trigger.hover)
-                    Text(L("Ao clicar", "On click")).tag(Prefs.Trigger.click)
-                }
+        Page {
+            Card {
+                Choice(L("Abrir", "Open"), $settings.prefs.trigger, [
+                    (Prefs.Trigger.hover, L("Ao passar o rato", "On hover")),
+                    (Prefs.Trigger.click, L("Ao clicar", "On click")),
+                ])
                 if settings.prefs.trigger == .hover {
                     slider(L("Espera para abrir", "Delay before opening"), $settings.prefs.openDelay, 0...1, step: 0.05, seconds)
                 }
                 slider(L("Espera para fechar", "Delay before closing"), $settings.prefs.closeDelay, 0...2, step: 0.05, seconds)
             }
-            Section(L("Animação", "Animation")) {
+            Card(L("Animação", "Animation")) {
                 slider(L("Velocidade", "Speed"), $settings.prefs.speed, 0.5...2, step: 0.1) { String(format: "%.1f×", $0) }
                 slider(L("Ressalto", "Bounce"), $settings.prefs.bounce, 0...1, step: 0.05, percent)
                 Toggle(L("Conteúdo entra em sequência", "Reveal content in sequence"), isOn: $settings.prefs.cascade)
                 Button(L("Experimentar", "Try it"), action: preview)
             }
-            Section(L("Gestos", "Gestures")) {
-                Picker(L("Deslizar com dois dedos no painel", "Two-finger swipe on the panel"), selection: $settings.prefs.swipe) {
-                    Text(L("Muda de separador", "Switches tab")).tag(Prefs.Swipe.tabs)
-                    Text(L("Muda de faixa", "Changes track")).tag(Prefs.Swipe.tracks)
-                    Text(L("Não faz nada", "Does nothing")).tag(Prefs.Swipe.off)
-                }
+            Card(L("Gestos", "Gestures")) {
+                Choice(L("Deslizar com dois dedos no painel", "Two-finger swipe on the panel"), $settings.prefs.swipe, [
+                    (Prefs.Swipe.tabs, L("Muda de separador", "Switches tab")),
+                    (Prefs.Swipe.tracks, L("Muda de faixa", "Changes track")),
+                    (Prefs.Swipe.off, L("Não faz nada", "Does nothing")),
+                ])
                 Toggle(L("Vibração do trackpad ao abrir", "Trackpad haptics when opening"), isOn: $settings.prefs.haptics)
             }
         }
-        .formStyle(.grouped)
     }
 
     private var look: some View {
-        Form {
-            Section(L("Temas", "Themes")) {
+        Page {
+            Card(L("Temas", "Themes")) {
                 HStack {
                     ForEach(Prefs.themes.indices, id: \.self) { i in
                         Button(L(Prefs.themes[i].pt, Prefs.themes[i].en)) { Prefs.themes[i].apply(&settings.prefs); preview() }.frame(maxWidth: .infinity)
                     }
                 }
             }
-            Section(L("Fundo e cor", "Background and color")) {
-                Picker(L("Fundo", "Background"), selection: $settings.prefs.background) {
-                    Text(L("Preto", "Black")).tag(Prefs.Background.black)
-                    Text(L("Brilho", "Glow")).tag(Prefs.Background.glow)
-                    Text(L("Capa desfocada", "Blurred cover")).tag(Prefs.Background.cover)
-                    Text(L("Cor em degradê", "Color gradient")).tag(Prefs.Background.color)
-                }
+            Card(L("Fundo e cor", "Background and color")) {
+                Choice(L("Fundo", "Background"), $settings.prefs.background, [
+                    (Prefs.Background.black, L("Preto", "Black")),
+                    (Prefs.Background.glow, L("Brilho", "Glow")),
+                    (Prefs.Background.cover, L("Capa desfocada", "Blurred cover")),
+                    (Prefs.Background.color, L("Cor em degradê", "Color gradient")),
+                ])
                 if settings.prefs.background != .black {
                     slider(L("Intensidade", "Intensity"), $settings.prefs.backgroundStrength, 0.1...1, step: 0.05, percent)
                 }
                 Toggle(L("Usar a cor da capa", "Use the cover's color"), isOn: $settings.prefs.artworkTint)
                 if !settings.prefs.artworkTint {
-                    ColorPicker(L("Cor de destaque", "Accent color"), selection: Binding(
-                        get: { Color(nsColor: settings.tint) },
-                        set: { settings.tint = NSColor($0) }), supportsOpacity: false)
+                    Row(L("Cor de destaque", "Accent color")) {
+                        ColorPicker(L("Cor de destaque", "Accent color"), selection: Binding(
+                            get: { Color(nsColor: settings.tint) },
+                            set: { settings.tint = NSColor($0) }), supportsOpacity: false).labelsHidden()
+                    }
                 }
                 Toggle(L("Contorno colorido", "Colored outline"), isOn: $settings.prefs.border)
                 Button(L("Experimentar", "Try it"), action: preview)
             }
-            Section(L("Capa e barras", "Cover and bars")) {
-                Picker(L("Forma da capa", "Cover shape"), selection: $settings.prefs.artworkShape) {
-                    Text(L("Arredondada", "Rounded")).tag(Prefs.ArtworkShape.rounded)
-                    Text(L("Quadrada", "Square")).tag(Prefs.ArtworkShape.square)
-                    Text(L("Disco", "Disc")).tag(Prefs.ArtworkShape.circle)
-                }
+            Card(L("Capa e barras", "Cover and bars")) {
+                Choice(L("Forma da capa", "Cover shape"), $settings.prefs.artworkShape, [
+                    (Prefs.ArtworkShape.rounded, L("Arredondada", "Rounded")),
+                    (Prefs.ArtworkShape.square, L("Quadrada", "Square")),
+                    (Prefs.ArtworkShape.circle, L("Disco", "Disc")),
+                ])
                 Toggle(L("Brilho à volta da capa", "Glow around the cover"), isOn: $settings.prefs.artworkGlow)
-                Picker(L("Barrinhas", "Bars"), selection: $settings.prefs.barStyle) {
-                    Text(L("Onda", "Wave")).tag(Prefs.BarStyle.bars)
-                    Text(L("Equalizador", "Equalizer")).tag(Prefs.BarStyle.equalizer)
-                    Text(L("Pontos", "Dots")).tag(Prefs.BarStyle.dots)
-                }
+                Choice(L("Barrinhas", "Bars"), $settings.prefs.barStyle, [
+                    (Prefs.BarStyle.bars, L("Onda", "Wave")),
+                    (Prefs.BarStyle.equalizer, L("Equalizador", "Equalizer")),
+                    (Prefs.BarStyle.dots, L("Pontos", "Dots")),
+                ])
                 slider(L("Espessura do progresso", "Progress bar thickness"), $settings.prefs.progressHeight, 2...10, step: 1, points)
             }
-            Section(L("Fechado", "Closed")) {
+            Card(L("Fechado", "Closed")) {
                 Toggle(L("Capa", "Cover"), isOn: $settings.prefs.compactArtwork)
                 Toggle(L("Barrinhas animadas", "Animated bars"), isOn: $settings.prefs.compactBars)
                 Toggle(L("Título, nos ecrãs sem notch", "Title, on displays without a notch"), isOn: $settings.prefs.compactTitle)
@@ -279,93 +338,119 @@ struct SettingsView: View {
                     slider(L("Espaço para o título", "Title width"), $settings.prefs.pillTitleWidth, 80...260, step: 10, points)
                 }
             }
-            Section(L("Aberto", "Open")) {
+            Card(L("Aberto", "Open")) {
                 slider(L("Largura do painel", "Panel width"), $settings.prefs.panelWidth, 380...620, step: 10, points)
                 slider(L("Cantos redondos", "Corner radius"), $settings.prefs.cornerRadius, 8...40, step: 2, points)
             }
         }
-        .formStyle(.grouped)
     }
 
     private var controls: some View {
-        Form {
-            Section(L("Mostrar no painel aberto", "Show in the open panel")) {
+        Page {
+            Card(L("Mostrar no painel aberto", "Show in the open panel")) {
                 Toggle(L("Artista", "Artist"), isOn: $settings.prefs.showArtist)
                 Toggle(L("Barra de progresso", "Progress bar"), isOn: $settings.prefs.showProgress)
                 if Mixer.canSetVolume { Toggle(L("Volume da app", "App volume"), isOn: $settings.prefs.showVolume) }
                 Toggle(L("Anterior e seguinte", "Previous and next"), isOn: $settings.prefs.showTrackButtons)
                 Toggle(L("Recuar e avançar", "Skip back and forward"), isOn: $settings.prefs.showSkipButtons)
                 if settings.prefs.showSkipButtons {
-                    Picker(L("Saltar", "Skip"), selection: $settings.prefs.skipSeconds) {
-                        ForEach(Prefs.skipOptions, id: \.self) { Text(L("\($0) segundos", "\($0) seconds")).tag($0) }
-                    }
+                    Choice(L("Saltar", "Skip"), $settings.prefs.skipSeconds, Prefs.skipOptions.map { ($0, "\($0) s") })
                 }
             }
-            Section {
+            Card(footer: L("Mostra as apps que estão a tocar, cada uma com o seu volume. Mudar o volume de uma app precisa do macOS 14.2 e da autorização para gravar o áudio do sistema: o som passa pelo Notch e nada é guardado.", "Shows the apps that are playing, each with its own volume. Changing an app's volume needs macOS 14.2 and permission to record system audio: the sound goes through Notch and nothing is saved.")) {
                 Toggle(L("Botão das fontes de som", "Sound sources button"), isOn: $settings.prefs.showSources)
                 if settings.prefs.showSources {
                     Toggle(L("Mostrar logo todas as que estão a tocar", "Show all that are playing right away"), isOn: $settings.prefs.showTogether)
                 }
-            } footer: {
-                Text(L("Mostra as apps que estão a tocar, cada uma com o seu volume. Mudar o volume de uma app precisa do macOS 14.2 e da autorização para gravar o áudio do sistema: o som passa pelo Notch e nada é guardado.",
-                       "Shows the apps that are playing, each with its own volume. Changing an app's volume needs macOS 14.2 and permission to record system audio: the sound goes through Notch and nothing is saved."))
             }
             if settings.prefs.showSources, Mixer.canSetVolume {
-                Section {
+                Card(footer: L("Cada app volta ao volume e ao sítio que lhe deste, mesmo depois de reiniciar o Mac. O silêncio não é guardado.", "Each app goes back to the volume and output you gave it, even after restarting the Mac. Silence is not saved.")) {
                     Toggle(L("Lembrar o volume e a saída de cada app", "Remember the volume and output of each app"), isOn: $settings.prefs.rememberVolumes)
                     if settings.prefs.rememberVolumes { SavedApps(memory: settings.memory) }
-                } footer: {
-                    Text(L("Cada app volta ao volume e ao sítio que lhe deste, mesmo depois de reiniciar o Mac. O silêncio não é guardado.",
-                           "Each app goes back to the volume and output you gave it, even after restarting the Mac. Silence is not saved."))
                 }
             }
             if settings.prefs.showSources {
-                Section {
+                Card(footer: L("Pausa e retoma vídeos do browser mesmo com outra app a tocar. Liga-se sozinho quando usas o play/pausa do browser no notch pela primeira vez, com um guia para o que faltar.", "Pauses and resumes browser videos even while another app is playing. It turns on by itself the first time you use the browser's play/pause in the notch, with a guide for whatever is missing.")) {
                     Toggle(L("Controlar vídeos no Chrome e no Brave", "Control videos in Chrome and Brave"), isOn: $settings.prefs.browserControl)
-                } footer: {
-                    Text(L("Pausa e retoma vídeos do browser mesmo com outra app a tocar. Liga-se sozinho quando usas o play/pausa do browser no notch pela primeira vez, com um guia para o que faltar.",
-                           "Pauses and resumes browser videos even while another app is playing. It turns on by itself the first time you use the browser's play/pause in the notch, with a guide for whatever is missing."))
                 }
             }
-            Section { Button(L("Experimentar", "Try it"), action: preview) }
+            Card { Button(L("Experimentar", "Try it"), action: preview) }
         }
-        .formStyle(.grouped)
     }
 
     private var tools: some View {
-        Form {
-            Section(L("Ficheiros", "Files")) {
+        Page {
+            Card(L("Ficheiros", "Files")) {
                 Toggle(L("Separador de ficheiros", "Files tab"), isOn: $settings.prefs.showShelf)
                 if settings.prefs.showShelf {
                     Toggle(L("Abrir ao arrastar ficheiros para o notch", "Open when dragging files to the notch"), isOn: $settings.prefs.openOnDrag)
                 }
             }
-            Section(L("Ferramentas", "Tools")) {
+            if settings.prefs.showShelf {
+                Card(L("Acabado de chegar", "Just arrived"), footer: L("O macOS vai pedir acesso a cada pasta. O Notch não copia, move nem envia nada. As capturas só chegam quando a miniatura do macOS sai do canto do ecrã; para ser imediato, desliga-a nas opções de captura (⇧⌘5).", "macOS will ask for access to each folder. Notch does not copy, move or send anything. Screenshots arrive only when the macOS thumbnail leaves the corner of the screen; to get them at once, turn it off in the screenshot options (⇧⌘5).")) {
+                    Toggle(L("Mostrar ficheiros acabados de chegar", "Show files that have just arrived"), isOn: $settings.prefs.arrivals)
+                    if settings.prefs.arrivals {
+                        Toggle(L("Capturas de ecrã", "Screenshots"), isOn: $settings.prefs.arriveScreenshots)
+                        Toggle("Downloads", isOn: $settings.prefs.arriveDownloads)
+                        Row(L("Outra pasta", "Another folder")) {
+                            HStack {
+                                if settings.prefs.arriveFolder.isEmpty { Button(L("Escolher…", "Choose…"), action: chooseFolder) } else {
+                                    Text(Arrivals.name(URL(fileURLWithPath: settings.prefs.arriveFolder))).lineLimit(1).truncationMode(.middle).help(settings.prefs.arriveFolder)
+                                    Button(L("Mudar…", "Change…"), action: chooseFolder)
+                                    Button(L("Tirar", "Remove")) { settings.prefs.arriveFolder = "" }
+                                }
+                            }
+                        }
+                        Toggle(L("No notch fechado, mostrar só o ícone", "In the closed notch, show only the icon"), isOn: $settings.prefs.arriveIconOnly)
+                    }
+                }
+            }
+            Card(L("Ferramentas", "Tools")) {
                 Toggle(L("Separador de ferramentas", "Tools tab"), isOn: $settings.prefs.showTools)
                 Toggle(L("Temporizador no notch fechado", "Timer in the closed notch"), isOn: $settings.prefs.compactTimer)
                 Toggle(L("Som quando o temporizador acaba", "Sound when the timer ends"), isOn: $settings.prefs.timerSound)
             }
-            Section {
+            Card(L("Avisos", "Notices"), footer: L("O indicador de volume do macOS continua a aparecer.", "The macOS volume indicator still appears.")) {
                 Toggle(L("Bateria no painel", "Battery in the panel"), isOn: $settings.prefs.showBattery)
                 Toggle(L("Avisar ao ligar o carregador e com bateria fraca", "Notify on charger changes and low battery"), isOn: $settings.prefs.batteryNotices)
                 Toggle(L("Mostrar o volume quando muda", "Show volume when it changes"), isOn: $settings.prefs.volumeNotices)
-            } header: { Text(L("Avisos", "Notices")) } footer: { Text(L("O indicador de volume do macOS continua a aparecer.", "The macOS volume indicator still appears.")) }
+            }
         }
-        .formStyle(.grouped)
+    }
+
+    private struct SidebarItem: View {
+        var item: Section
+        var selected: Bool
+        var action: () -> Void
+        @Environment(\.accent) private var accent
+        @LocalState private var hover = false
+
+        var body: some View {
+            Button(action: action) {
+                HStack(spacing: 9) {
+                    Image(systemName: item.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(selected ? accent : .white.opacity(0.6)).frame(width: 18)
+                    Text(item.name).font(.system(size: 13, weight: selected ? .semibold : .medium)).foregroundStyle(.white.opacity(selected ? 1 : 0.75))
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 9).frame(height: 32)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(selected ? accent.opacity(0.18) : .white.opacity(hover ? 0.07 : 0)))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).onHover { hover = $0 }.accessibilityAddTraits(selected ? .isSelected : [])
+        }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        if panel.runModal() == .OK, let url = panel.url { settings.prefs.arriveFolder = url.path }
     }
 
     private func slider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, step: Double,
-                        _ format: (Double) -> String) -> some View {
-        LabeledContent(title) {
-            HStack {
-                // Rounds here instead of using `step:`, which draws a tick for every step.
-                Slider(value: Binding(get: { value.wrappedValue },
-                                      set: { value.wrappedValue = ($0 / step).rounded() * step }), in: range)
-                    .frame(width: 170).labelsHidden().accessibilityLabel(title)
-                Text(format(value.wrappedValue)).monospacedDigit().foregroundStyle(.secondary)
-                    .frame(width: 52, alignment: .trailing)
-            }
-        }
+                        _ format: @escaping (Double) -> String) -> some View {
+        Row(title) { Dial(title: title, value: value, range: range, step: step, format: format) }
     }
 
     private func seconds(_ v: Double) -> String { String(format: "%.2f s", v) }
@@ -400,16 +485,14 @@ struct SavedApps: View {
                 .lineLimit(1)
                 Spacer()
                 let volume = memory.volumes[item.id] ?? 1
-                Slider(value: Binding(get: { volume }, set: {
+                Dial(title: L("Volume de \(item.app.name)", "\(item.app.name) volume"), value: Binding(get: { volume }, set: {
                     kept.insert(item.id)
                     memory.set(($0 * 100).rounded() / 100, for: item.id)
-                }), in: 0.01...1)
-                    .frame(width: 130).labelsHidden().accessibilityLabel(L("Volume de \(item.app.name)", "\(item.app.name) volume"))
-                Text("\(Int((volume * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary).frame(width: 42, alignment: .trailing)
-                Button { kept.remove(item.id); memory.forget(item.id) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                    .buttonStyle(.plain)
-                    .help(L("Esquecer e voltar ao normal", "Forget and go back to normal"))
-                    .accessibilityLabel(L("Esquecer \(item.app.name)", "Forget \(item.app.name)"))
+                }), range: 0.01...1, step: 0.01, width: 130, room: 42) { "\(Int(($0 * 100).rounded()))%" }
+                RemoveButton(help: L("Esquecer e voltar ao normal", "Forget and go back to normal"), label: L("Esquecer \(item.app.name)", "Forget \(item.app.name)")) {
+                    kept.remove(item.id)
+                    memory.forget(item.id)
+                }
             }
         }
     }

@@ -41,11 +41,15 @@ final class Shelf: ObservableObject {
     func loadThumbnail(_ url: URL) {
         guard thumbnails[url] == nil else { return }
         thumbnails[url] = NSWorkspace.shared.icon(forFile: url.path)
-        let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 48, height: 48), scale: 2,
-                                                   representationTypes: .thumbnail)
-        QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [weak self] result, _ in
+        Shelf.thumbnail(url) { [weak self] image in if self?.files.contains(url) == true { self?.thumbnails[url] = image } }
+    }
+
+    /// Made by macOS, for the files it knows how to show.
+    static func thumbnail(_ url: URL, then done: @escaping (NSImage) -> Void) {
+        let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 64, height: 48), scale: 2, representationTypes: .thumbnail)
+        QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { result, _ in
             guard let image = result?.nsImage else { return }
-            DispatchQueue.main.async { if self?.files.contains(url) == true { self?.thumbnails[url] = image } }
+            DispatchQueue.main.async { done(image) }
         }
     }
 

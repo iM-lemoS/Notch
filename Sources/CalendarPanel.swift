@@ -288,22 +288,22 @@ struct CalendarSettings: View {
     @ObservedObject var agenda: Agenda
 
     var body: some View {
-        Form {
-            Section {
+        Page {
+            Card {
                 Toggle(L("Separador de calendário", "Calendar tab"), isOn: $settings.prefs.showCalendar)
                 if settings.prefs.showCalendar {
-                    Picker(L("A semana começa", "Week starts on"), selection: $settings.prefs.weekStart) {
-                        Text(L("Automático", "Automatic")).tag(0)
-                        Text(L("À segunda-feira", "Monday")).tag(2)
-                        Text(L("Ao domingo", "Sunday")).tag(1)
-                    }
+                    Choice(L("A semana começa", "Week starts on"), $settings.prefs.weekStart, [
+                        (0, L("Automático", "Automatic")),
+                        (2, L("À segunda-feira", "Monday")),
+                        (1, L("Ao domingo", "Sunday")),
+                    ])
                     Toggle(L("Números das semanas", "Week numbers"), isOn: $settings.prefs.weekNumbers)
                 }
             }
             if settings.prefs.showCalendar {
                 if agenda.access == .allowed {
                     alerts
-                    Section {
+                    Card(L("Calendários", "Calendars"), footer: L("Falta algum? Adiciona a conta em Definições do Sistema → Contas de Internet.", "Missing one? Add its account in System Settings → Internet Accounts.")) {
                         ForEach(agenda.calendars) { calendar in
                             Toggle(isOn: shown(calendar.id)) {
                                 HStack(spacing: 8) {
@@ -313,28 +313,21 @@ struct CalendarSettings: View {
                                 }
                             }
                         }
-                    } header: { Text(L("Calendários", "Calendars")) } footer: {
-                        Text(L("Falta algum? Adiciona a conta em Definições do Sistema → Contas de Internet.", "Missing one? Add its account in System Settings → Internet Accounts."))
                     }
                 } else {
-                    Section {
-                        Button(L("Mostrar os meus eventos", "Show my events"), action: agenda.ask)
-                    } footer: {
-                        Text(L("O macOS vai pedir acesso total aos calendários, porque não tem uma opção só de leitura. O Notch só lê os eventos.",
-                               "macOS will ask for full access to your calendars, as it has no read-only option. Notch only reads the events."))
+                    Card(footer: L("O macOS vai pedir acesso total aos calendários, porque não tem uma opção só de leitura. O Notch só lê os eventos.", "macOS will ask for full access to your calendars, as it has no read-only option. Notch only reads the events.")) {
+                        Button(L("Mostrar os meus eventos", "Show my events"), action: agenda.ask).buttonStyle(.notchMain)
                     }
                 }
             }
         }
-        .formStyle(.grouped)
         .onAppear(perform: agenda.updateAccess)
     }
 
     private var alerts: some View {
-        Section(L("Avisos", "Alerts")) {
-            Picker(L("Avisar antes de um evento", "Alert before an event"), selection: $settings.prefs.eventMinutes) {
-                ForEach(Prefs.eventOptions, id: \.self) { Text($0 == 0 ? L("Não avisar", "Never") : L("\($0) minutos", "\($0) minutes")).tag($0) }
-            }
+        Card(L("Avisos", "Alerts")) {
+            Choice(L("Avisar antes de um evento", "Alert before an event"), $settings.prefs.eventMinutes,
+                   Prefs.eventOptions.map { ($0, $0 == 0 ? L("Não avisar", "Never") : L("\($0) minutos", "\($0) minutes")) })
             if settings.prefs.eventMinutes > 0 {
                 Toggle(L("Só dos eventos com videochamada", "Only events with a video call"), isOn: $settings.prefs.onlyCalls)
             }

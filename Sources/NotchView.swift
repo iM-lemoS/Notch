@@ -19,15 +19,17 @@ struct Live: Equatable {
     var notice: Notice?
     var event: AgendaAlert?
     var call: Microphone.Call?
+    var arrival: Arrivals.News?
+    var strip = Arrivals.Strip.none // above the shelf, in the open panel
     var others = 0 // other apps playing at the same time, shown next to the cover
     var rows = 0   // the same, in the open panel
     /// Text on the right (countdown or notice), which needs more room than the bars.
     var wide: Bool { top != .none }
     /// Only one thing at a time: the most urgent.
-    enum Top { case call, notice, event, timer, none }
+    enum Top { case call, notice, arrival, event, timer, none }
     var top: Top {
         if call?.muted == true { return .call }
-        return notice != nil ? .notice : event != nil ? .event : call != nil ? .call : timer ? .timer : .none
+        return notice != nil ? .notice : arrival != nil ? .arrival : event != nil ? .event : call != nil ? .call : timer ? .timer : .none
     }
     /// The name of an event about to start, which has nowhere else to go on a display with a notch.
     var named: Bool { top == .event && event?.named == true }
@@ -47,6 +49,7 @@ final class Hub {
     let agenda: Agenda
     let microphone: Microphone
     let prompter: Prompter
+    let arrivals: Arrivals
     let guide: Guide
     var openSettings: () -> Void = {}
 
@@ -56,10 +59,18 @@ final class Hub {
         microphone = Microphone(settings: settings, defaults: defaults, devices: microphones, now: now)
         prompter = Prompter(settings: settings, defaults: defaults, now: now)
         shelf = Shelf(defaults: defaults)
+        arrivals = Arrivals(settings: settings, now: now)
         mixer = Mixer(media: media, settings: settings)
         guide = Guide(settings: settings)
         agenda.needsAccess = { [guide] in guide.start(.calendar) }
-        guide.done = { [agenda] in if $0 == .calendar { agenda.updateAccess() } }
+        arrivals.needsAccess = { [guide, arrivals] in guide.start(.folders(arrivals.denied)) }
+        guide.done = { [agenda, arrivals] need in
+            switch need {
+            case .calendar: agenda.updateAccess()
+            case .folders: arrivals.retry()
+            default: break
+            }
+        }
         mixer.microphones = { [microphone] in microphone.received($0) }
         microphone.began = { [settings, mixer] in if settings.prefs.pauseOnCall { mixer.pauseAll(except: $0) } }
         mixer.needs = { [guide] in guide.start($0, after: $1) }
@@ -72,6 +83,7 @@ final class Hub {
         let p = settings.prefs
         let music = media.track.map { $0.playing || !p.hideWhenPaused } ?? false
         return Live(music: music, timer: countdown.active && p.compactTimer, notice: notices.current, event: agenda.alert, call: microphone.call,
+                    arrival: arrivals.news, strip: arrivals.strip(p),
                     others: others(open: false).count, rows: others(open: true).count)
     }
 
@@ -105,11 +117,11 @@ struct Metrics: Equatable {
         p.compactArtwork && live.music ? CGFloat(live.others) * (compactCover + 4) : 0
     }
     /// `rows`: other apps shown under the controls.
-    func expandedSize(_ p: Prefs, rows: Int = 0, calendar: Bool = false, call: Bool = false) -> CGSize {
+    func expandedSize(_ p: Prefs, rows: Int = 0, strip: CGFloat = 0, calendar: Bool = false, call: Bool = false) -> CGSize {
         let header = header + (call ? CallBar.height + 8 : 0)
         let width = max(p.panelWidth, notchWidth + (p.tabs.count > 3 ? 206 : 190))
         if calendar { return CGSize(width: max(width, p.weekNumbers ? 460 : 440), height: header + 220) }
-        return CGSize(width: width, height: header + 168 - (p.showProgress ? 0 : 26) + CGFloat(rows) * 40)
+        return CGSize(width: width, height: header + 168 - (p.showProgress ? 0 : 26) + CGFloat(rows) * 40 + strip)
     }
     /// The teleprompter: narrow, so that the eyes do not move from side to side.
     func promptSize(_ p: Prefs) -> CGSize {
@@ -118,9 +130,10 @@ struct Metrics: Equatable {
     /// Size of the transparent window: the panel plus room for the shadow and bounce.
     func canvas(_ p: Prefs) -> CGSize {
         let size = expandedSize(p, rows: p.showSources && p.showTogether ? Hub.maxOthers : 0, call: p.callMode)
+        let files = p.showShelf ? expandedSize(p, strip: Arrivals.Strip.recents.height, call: p.callMode) : .zero
         let month = p.showCalendar ? expandedSize(p, calendar: true, call: p.callMode) : .zero
         let prompt = promptSize(p)
-        return CGSize(width: max(size.width, month.width, prompt.width) + 80, height: max(size.height, month.height, prompt.height) + 50)
+        return CGSize(width: max(size.width, month.width, prompt.width) + 80, height: max(size.height, files.height, month.height, prompt.height) + 50)
     }
 }
 
@@ -152,7 +165,7 @@ final class NotchState: ObservableObject {
     }
 
     func expandedSize(_ live: Live, _ p: Prefs) -> CGSize {
-        prompting ? metrics.promptSize(p) : metrics.expandedSize(p, rows: tab == .music ? live.rows : 0, calendar: tab == .calendar, call: live.call != nil)
+        prompting ? metrics.promptSize(p) : metrics.expandedSize(p, rows: tab == .music ? live.rows : 0, strip: tab == .shelf ? live.strip.height : 0, calendar: tab == .calendar, call: live.call != nil)
     }
 
     func compactSize(_ live: Live, _ p: Prefs) -> CGSize {
@@ -203,6 +216,7 @@ struct NotchView: View {
     @ObservedObject private var mixer: Mixer
     @ObservedObject private var agenda: Agenda
     @ObservedObject private var microphone: Microphone
+    @ObservedObject private var arrivals: Arrivals
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(hub: Hub, state: NotchState) {
@@ -215,6 +229,7 @@ struct NotchView: View {
         mixer = hub.mixer
         agenda = hub.agenda
         microphone = hub.microphone
+        arrivals = hub.arrivals
     }
 
     private struct Phase: Equatable { var open: Bool; var size: CGSize; var tab: Tab; var choosing: Bool }
@@ -267,7 +282,8 @@ struct NotchView: View {
                         } else if !hidden {
                             CompactInfo(live: live, countdown: countdown, tint: Color(nsColor: tint),
                                         title: metrics.hasNotch ? nil : compactTitle(live, prefs), name: live.named && metrics.hasNotch ? eventName(live) : nil,
-                                        showSymbol: [.notice, .call].contains(live.top) || !live.music || !prefs.compactArtwork, gap: gap, wing: wing)
+                                        file: live.arrival.flatMap { prefs.arriveIconOnly ? NSWorkspace.shared.icon(forFile: $0.url.path) : arrivals.thumbnails[$0.url] },
+                                        showSymbol: [.notice, .call, .arrival].contains(live.top) || !live.music || !prefs.compactArtwork, gap: gap, wing: wing)
                                 .frame(height: metrics.barHeight)
                                 .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.14)),
                                                         removal: .opacity.animation(.easeOut(duration: 0.06))))
@@ -291,7 +307,7 @@ struct NotchView: View {
                         .shadow(color: Color(nsColor: tint).opacity(onMusic && prefs.artworkGlow ? 0.75 : 0), radius: onMusic ? 14 : 0)
                         .offset(x: open ? Expanded.inset : start,
                                 y: open ? top : hidden ? -metrics.barHeight : 6)
-                        .opacity(onMusic || (compactMusic && prefs.compactArtwork && ![.notice, .call].contains(live.top) && !(live.named && metrics.hasNotch)) ? 1 : 0)
+                        .opacity(onMusic || (compactMusic && prefs.compactArtwork && ![.notice, .call, .arrival].contains(live.top) && !(live.named && metrics.hasNotch)) ? 1 : 0)
                         .allowsHitTesting(onMusic)
                         .transition(.opacity)
                 }
@@ -349,6 +365,7 @@ struct NotchView: View {
             return call.muted ? L("Silenciado no Mac", "Muted on the Mac") : agenda.ongoing(at: Date()).map(agenda.title) ?? call.name
         }
         if let notice = live.notice { return notice.title }
+        if let news = live.arrival { return news.count == 1 ? Arrivals.name(news.url) : L("Ficheiros novos", "New files") }
         if live.named || (live.event != nil && !live.music) { return eventName(live) }
         if live.music { return p.compactTitle ? media.track?.title : nil }
         return live.timer ? L("Temporizador", "Timer") : nil
@@ -426,6 +443,7 @@ struct CompactInfo: View {
     var tint: Color
     var title: String?
     var name: String?
+    var file: NSImage?
     var showSymbol: Bool
     var gap: CGFloat
     var wing: CGFloat
@@ -435,6 +453,7 @@ struct CompactInfo: View {
         case .call: live.call?.muted == true ? "mic.slash.fill" : "mic.fill"
         case .notice: live.notice?.symbol ?? ""
         case .event: "calendar"
+        case .arrival: "doc.fill"
         default: "timer"
         }
     }
@@ -454,6 +473,9 @@ struct CompactInfo: View {
                         Text(name).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
                     }
                     .padding(.horizontal, 10).frame(maxWidth: .infinity, alignment: .leading)
+                } else if live.top == .arrival, let file {
+                    Image(nsImage: file).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous)).frame(maxWidth: 34, maxHeight: 20)
                 } else if live.wide, showSymbol {
                     Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(color)
                 } else { Color.clear }
@@ -470,6 +492,8 @@ struct CompactInfo: View {
                     TimelineView(.periodic(from: call.since, by: 1)) { _ in Text(Microphone.duration(call.since, Date())) }
                 } else if let notice = live.notice {
                     Text(notice.value)
+                } else if let news = live.arrival {
+                    Text(news.count == 1 ? L("Novo", "New") : L("\(news.count) novos", "\(news.count) new"))
                 } else if let event = live.event {
                     // Minutes change when the event's own do, not the clock's.
                     TimelineView(.periodic(from: event.start.addingTimeInterval(-86400), by: 60)) { Text(Agenda.countdown(event.start, max($0.date, Date()))) }
@@ -535,6 +559,7 @@ struct Expanded: View {
     @ObservedObject var media: Media
     @ObservedObject var mixer: Mixer
     @ObservedObject var microphone: Microphone
+    @ObservedObject var arrivals: Arrivals
     var prefs: Prefs
     var tint: NSColor
     var cascade: Bool
@@ -547,6 +572,7 @@ struct Expanded: View {
         media = hub.media
         mixer = hub.mixer
         microphone = hub.microphone
+        arrivals = hub.arrivals
         self.prefs = prefs
         self.tint = tint
         self.cascade = cascade
@@ -577,7 +603,10 @@ struct Expanded: View {
                         .padding(.horizontal, 16).padding(.bottom, 14)
                         .reveal(1, shown: shown, speed: prefs.speed)
                 case .shelf:
-                    ShelfPanel(shelf: hub.shelf, dragging: state.dragging, targeted: state.filesOver, tint: Color(nsColor: tint)) { state.dragging = false }
+                    VStack(spacing: 8) {
+                        if !state.dragging { ArrivalsStrip(arrivals: hub.arrivals, shelf: hub.shelf, strip: hub.arrivals.strip(prefs), tint: Color(nsColor: tint)) }
+                        ShelfPanel(shelf: hub.shelf, dragging: state.dragging, targeted: state.filesOver, tint: Color(nsColor: tint)) { state.dragging = false }
+                    }
                         .padding(.horizontal, 16).padding(.bottom, 16)
                         .reveal(1, shown: shown, speed: prefs.speed)
                 case .tools:
