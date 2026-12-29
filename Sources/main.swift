@@ -183,6 +183,7 @@ final class NotchController {
 
     private func open() {
         if hub.media.track != nil { state.tab = .music }
+        state.choosing = nil
         if settings.prefs.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
         state.expanded = true
         panel.ignoresMouseEvents = false

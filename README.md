@@ -28,7 +28,7 @@ Spotify, Music, a video in the browser. See the cover, play, pause, skip a few s
 
 <img src="docs/en/music.jpg" alt="Music controls open in the notch">
 
-Several apps playing at once? They show up together, in the closed notch and under the controls when it opens; the button next to the controls lists them all. Mute or change the volume of each one separately (macOS 14.2 or later): Notch remembers it for the next time that app plays. Each app can also play somewhere else, such as music on the speakers and a call on the headphones. You can also play or pause Spotify and Music at any time. macOS only lets other apps, such as browsers, be played or paused from here while they are the main source, usually the last one that started playing; otherwise the button opens the app. Chrome and Brave have no such limit: the first time you use their button, a short guide helps you turn on what is needed.
+Several apps playing at once? They show up together, in the closed notch and under the controls when it opens; the button next to the controls lists them all. Mute or change the volume of each one separately (macOS 14.2 or later). Each app can also play somewhere else, such as music on the speakers and a call on the headphones. Notch remembers both for the next time that app plays. You can also play or pause Spotify and Music at any time. macOS only lets other apps, such as browsers, be played or paused from here while they are the main source, usually the last one that started playing; otherwise the button opens the app. Chrome and Brave have no such limit: the first time you use their button, a short guide helps you turn on what is needed.
 
 ### Keeps your files at hand
 
@@ -64,7 +64,7 @@ Notch makes no network connections of its own and collects nothing. Settings and
 | --- | --- | --- |
 | Control of Spotify or Music | Spotify ignores the system's seek command, and macOS only passes play and pause to the main source, so Notch uses AppleScript | Skipping and the progress bar do not work in Spotify, nor play and pause in the list of sources; everything else does |
 | Control of Chrome or Brave | To play and pause their videos while another app is playing. Asked only when you first use their button. Notch then guides you to turn on View → Developer → Allow JavaScript from Apple Events in the browser. With that on, any app you allow to control the browser can read and change pages where you are signed in; Notch only touches video and audio | Browser videos can only be played or paused while the browser is the main source |
-| System audio recording | macOS has no volume per app, so Notch silences the app and plays its sound again at the volume you chose. Asked only the first time you change the volume of one app; nothing is saved | The volume of each app cannot be changed; everything else works |
+| System audio recording | macOS has no volume per app, so Notch silences the app and plays its sound again at the volume you chose. Asked only the first time you change the volume or output of one app; nothing is saved | The volume of each app cannot be changed; everything else works |
 | Access to a folder | To show previews of files you left on the shelf | You see a generic icon |
 
 ## Good to know
@@ -72,7 +72,7 @@ Notch makes no network connections of its own and collects nothing. Settings and
 - **It relies on a private macOS API.** Since macOS 15.4, only Apple's own processes can read what is playing. Notch runs the system's `/usr/bin/perl` with a small helper that reads it. A macOS update could break this, and it rules out the App Store.
 - The volume notice does not replace the macOS volume indicator.
 - Previous/next and seeking depend on what each app or website supports.
-- While an app has its own volume, macOS may show that Notch is recording system audio. At 100% Notch does not touch the sound, and quitting it gives every app its normal volume back.
+- While an app has its own volume or output, macOS may show that Notch is recording system audio. At 100% and on the same output as the Mac, Notch does not touch the sound, and quitting it gives every app its normal volume back.
 - To uninstall, quit Notch and move it to the Trash. If you turned on "Open at login", turn it off first.
 
 ## Build from source

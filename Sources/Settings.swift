@@ -104,11 +104,11 @@ final class Settings: ObservableObject {
         }
     }
 
-    let volumes: VolumeMemory
+    let memory: AppMemory
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        volumes = VolumeMemory(defaults: defaults)
+        memory = AppMemory(defaults: defaults)
         prefs = Prefs.load(from: defaults.data(forKey: Settings.key))
         Language.current = prefs.language
     }
@@ -289,11 +289,11 @@ struct SettingsView: View {
             }
             if settings.prefs.showSources, Mixer.canSetVolume {
                 Section {
-                    Toggle(L("Lembrar o volume de cada app", "Remember the volume of each app"), isOn: $settings.prefs.rememberVolumes)
-                    if settings.prefs.rememberVolumes { SavedVolumes(memory: settings.volumes) }
+                    Toggle(L("Lembrar o volume e a saída de cada app", "Remember the volume and output of each app"), isOn: $settings.prefs.rememberVolumes)
+                    if settings.prefs.rememberVolumes { SavedApps(memory: settings.memory) }
                 } footer: {
-                    Text(L("Cada app volta ao volume que lhe deste, mesmo depois de reiniciar o Mac. O silêncio não é guardado.",
-                           "Each app goes back to the volume you gave it, even after restarting the Mac. Silence is not saved."))
+                    Text(L("Cada app volta ao volume e ao sítio que lhe deste, mesmo depois de reiniciar o Mac. O silêncio não é guardado.",
+                           "Each app goes back to the volume and output you gave it, even after restarting the Mac. Silence is not saved."))
                 }
             }
             if settings.prefs.showSources {
@@ -358,23 +358,35 @@ struct SettingsView: View {
     }
 }
 
-/// Apps with a saved volume, each with a button to forget it.
-private struct SavedVolumes: View {
-    @ObservedObject var memory: VolumeMemory
+/// Apps with a saved volume or output, each with a button to forget it.
+private struct SavedApps: View {
+    @ObservedObject var memory: AppMemory
+    /// At 100% nothing is saved, but the row stays while the window is open, so that it does not vanish mid-drag.
+    @LocalState private var kept: Set<String> = []
 
     var body: some View {
-        let apps = memory.saved.map { (id: $0.key, volume: $0.value, app: SavedVolumes.find($0.key)) }
+        let apps = kept.union(memory.volumes.keys).union(memory.outputs.keys).map { (id: $0, app: SavedApps.find($0)) }
             .sorted { ($0.app.name.lowercased(), $0.id) < ($1.app.name.lowercased(), $1.id) }
         ForEach(apps, id: \.id) { item in
             HStack(spacing: 8) {
                 Image(nsImage: item.app.icon).resizable().frame(width: 18, height: 18)
-                Text(item.app.name).lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.app.name)
+                    if let output = memory.outputs[item.id] { Text(output.name).font(.caption).foregroundStyle(.secondary) }
+                }
+                .lineLimit(1)
                 Spacer()
-                Text("\(Int((item.volume * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary)
-                Button { memory.forget(item.id) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                let volume = memory.volumes[item.id] ?? 1
+                Slider(value: Binding(get: { volume }, set: {
+                    kept.insert(item.id)
+                    memory.set(($0 * 100).rounded() / 100, for: item.id)
+                }), in: 0.01...1)
+                    .frame(width: 130).labelsHidden().accessibilityLabel(L("Volume de \(item.app.name)", "\(item.app.name) volume"))
+                Text("\(Int((volume * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary).frame(width: 42, alignment: .trailing)
+                Button { kept.remove(item.id); memory.forget(item.id) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                     .buttonStyle(.plain)
-                    .help(L("Esquecer e voltar a 100%", "Forget and go back to 100%"))
-                    .accessibilityLabel(L("Esquecer o volume de \(item.app.name)", "Forget the volume of \(item.app.name)"))
+                    .help(L("Esquecer e voltar ao normal", "Forget and go back to normal"))
+                    .accessibilityLabel(L("Esquecer \(item.app.name)", "Forget \(item.app.name)"))
             }
         }
     }

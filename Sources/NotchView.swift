@@ -102,6 +102,7 @@ final class NotchState: ObservableObject {
     @Published var catching = false // files are being dragged somewhere: ready to receive them
     @Published var dragging = false // files are being dragged here
     @Published var filesOver = false // files are over the window
+    @Published var choosing: pid_t? // app whose output is being chosen
     @Published var metrics: Metrics
     init(metrics: Metrics) { self.metrics = metrics }
 
@@ -172,7 +173,7 @@ struct NotchView: View {
         mixer = hub.mixer
     }
 
-    private struct Phase: Equatable { var open: Bool; var size: CGSize; var tab: Tab }
+    private struct Phase: Equatable { var open: Bool; var size: CGSize; var tab: Tab; var choosing: Bool }
 
     var body: some View {
         let open = state.expanded
@@ -188,7 +189,7 @@ struct NotchView: View {
         let size = open ? panel : hidden ? CGSize(width: gap + wing * 2, height: 0) : compact
         let shape = NotchShape(ear: open ? 10 : 5, radius: open ? prefs.cornerRadius : 10)
         let top = metrics.contentTop
-        let onMusic = open && state.tab == .music
+        let onMusic = open && state.tab == .music && state.choosing == nil
         let compactMusic = !open && !hidden && live.music
 
         // Background and content are layers over a rectangle of the exact size, so nothing
@@ -277,7 +278,7 @@ struct NotchView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .animation(motion(open: open, prefs), value: Phase(open: open, size: size, tab: state.tab))
+            .animation(motion(open: open, prefs), value: Phase(open: open, size: size, tab: state.tab, choosing: state.choosing != nil))
             .animation(.smooth(duration: Swap.duration), value: tint)
             .animation(.smooth(duration: Swap.duration), value: media.track == nil)
             .background(alignment: .top) {
@@ -474,7 +475,10 @@ struct Expanded: View {
                 .frame(height: state.metrics.header)
                 .reveal(0, shown: shown, speed: prefs.speed)
             Group {
-                switch state.tab {
+                if let source = mixer.sources.first(where: { $0.id == state.choosing }) {
+                    OutputPicker(source: source, mixer: mixer, tint: Color(nsColor: tint)) { state.choosing = nil }
+                        .padding(.horizontal, 16).padding(.bottom, 14)
+                } else { switch state.tab {
                 case .music: content
                 case .sources:
                     MixerPanel(mixer: hub.mixer, tint: Color(nsColor: tint)) { state.tab = .music }
@@ -488,7 +492,12 @@ struct Expanded: View {
                     ToolsPanel(countdown: hub.countdown, audio: hub.audio, awake: hub.awake, tint: Color(nsColor: tint))
                         .padding(.horizontal, 16).padding(.bottom, 16)
                         .reveal(1, shown: shown, speed: prefs.speed)
-                }
+                } }
+            }
+            .environment(\.chooseOutput) { state.choosing = $0.id }
+            .onChange(of: state.tab) { state.choosing = nil }
+            .onChange(of: mixer.sources.map(\.id)) { // the app may have quit meanwhile
+                if let id = state.choosing, !mixer.sources.contains(where: { $0.id == id }) { state.choosing = nil }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .transition(.opacity)
@@ -545,7 +554,7 @@ struct Expanded: View {
                             }
                         }
                         .frame(maxWidth: .infinity)
-                        .overlay(alignment: .trailing) { sources }
+                        .overlay(alignment: .leading) { sources }
                         .reveal(2, shown: shown, speed: prefs.speed)
                     }
                     if prefs.sideVolume {
@@ -573,7 +582,7 @@ struct Expanded: View {
             }
             .foregroundStyle(.white.opacity(0.5))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .bottomTrailing) { sources.padding(.trailing, Expanded.inset).padding(.bottom, 14) }
+            .overlay(alignment: .bottomLeading) { sources.padding(.leading, Expanded.inset).padding(.bottom, 14) }
             .reveal(0, shown: shown, speed: prefs.speed)
         }
     }
