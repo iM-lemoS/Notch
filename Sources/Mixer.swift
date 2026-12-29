@@ -1,5 +1,6 @@
 import AppKit
 import AudioToolbox
+import Combine
 import CoreAudio
 import SwiftUI
 
@@ -18,6 +19,35 @@ struct AudioSource: Identifiable, Equatable {
     func show() {
         let copies = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleIdentifier ?? "")
         if copies.count < 2, let url = app.bundleURL { NSWorkspace.shared.openApplication(at: url, configuration: .init()) } else { app.activate() }
+    }
+}
+
+/// The volume chosen for each app, so that it comes back the next time the app plays.
+/// Silence is never saved: an app that opens without sound would look broken.
+final class VolumeMemory: ObservableObject {
+    /// By bundle identifier. An app at 100% is not here.
+    @Published private(set) var saved: [String: Double]
+    var forgotten: (String) -> Void = { _ in }
+    private let defaults: UserDefaults
+    private static let key = "volumes"
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        saved = (defaults.dictionary(forKey: VolumeMemory.key) as? [String: Double] ?? [:]).filter { $0.value > 0 && $0.value < 1 }
+    }
+
+    func save(_ volume: Double, for bundle: String) {
+        guard volume > 0 else { return }
+        let new = volume < 1 ? volume : nil
+        guard new != saved[bundle] else { return }
+        saved[bundle] = new
+        defaults.set(saved, forKey: VolumeMemory.key)
+    }
+
+    /// Asked for in the settings: the app also goes back to 100% now.
+    func forget(_ bundle: String) {
+        save(1, for: bundle)
+        forgotten(bundle)
     }
 }
 
@@ -50,6 +80,12 @@ final class Mixer: ObservableObject {
     private let media: Media
     private let settings: Settings
     private var clients: [MediaClient] = []
+    /// Every app that can make sound, including the silent ones that are not in the list.
+    private var known: [pid_t: AudioSource] = [:]
+    private var restored: Set<pid_t> = []                 // already got its saved volume, if it had one
+    private var touched: Set<pid_t> = []                  // changed by the user: stays in the list even when silent
+    private var saves: [pid_t: DispatchWorkItem] = [:]
+    private var memoryObserver: AnyCancellable?
     private var processes: [AudioObjectID: AudioProcess] = [:]
     private var routes: [pid_t: AnyObject] = [:]          // AppRoute, which needs macOS 14.2
     private var stops: [pid_t: DispatchWorkItem] = [:]
@@ -60,6 +96,8 @@ final class Mixer: ObservableObject {
     init(media: Media, settings: Settings) {
         self.media = media
         self.settings = settings
+        memoryObserver = settings.volumes.$saved.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
+        settings.volumes.forgotten = { [weak self] in self?.reset($0) }
     }
 
     func start() {
@@ -73,6 +111,12 @@ final class Mixer: ObservableObject {
 
     var activeCount: Int { sources.filter(\.active).count }
     func volume(_ source: AudioSource) -> Double { muted.contains(source.id) ? 0 : volumes[source.id] ?? 1 }
+
+    /// The volume this app will have the next time it opens, if it is not the normal one.
+    func saved(_ source: AudioSource) -> Double? {
+        guard settings.prefs.rememberVolumes, let id = source.app.bundleIdentifier else { return nil }
+        return settings.volumes.saved[id]
+    }
 
     /// When several apps play at once, the ones besides the current one, which the notch already shows.
     func others(open: Bool, bundle: String?) -> [AudioSource] {
@@ -122,6 +166,8 @@ final class Mixer: ObservableObject {
         authorized { [self] in
             muted.remove(source.id)
             volumes[source.id] = volume >= 0.995 ? nil : max(volume, 0)
+            touched.insert(source.id)
+            remember(source)
             route()
         }
     }
@@ -130,10 +176,43 @@ final class Mixer: ObservableObject {
         authorized { [self] in
             if volume(source) > 0 { muted.insert(source.id) } else {
                 muted.remove(source.id)
-                if volumes[source.id] == 0 { volumes[source.id] = nil }
+                if volumes[source.id] == 0 { volumes[source.id] = saved(source) }
             }
+            touched.insert(source.id)
             route()
         }
+    }
+
+    /// Waits for the slider to stop, so that what it goes through on the way to silence is not saved.
+    private func remember(_ source: AudioSource) {
+        guard settings.prefs.rememberVolumes, let bundle = source.app.bundleIdentifier else { return }
+        saves[source.id]?.cancel()
+        let volume = volumes[source.id] ?? 1
+        let work = DispatchWorkItem { [weak self] in
+            self?.saves[source.id] = nil
+            self?.settings.volumes.save(volume, for: bundle)
+        }
+        saves[source.id] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    /// Gives apps that just appeared the volume they had before. Never asks for permission:
+    /// without it they stay at 100% until the user changes a volume.
+    private func restore() {
+        guard Mixer.canSetVolume, settings.prefs.rememberVolumes else { return }
+        let new = known.values.filter { !restored.contains($0.id) }
+        let changes = new.compactMap { source in saved(source).map { (source.id, $0) } }
+        if !changes.isEmpty, CapturePermission.status != .granted { return }
+        for (id, volume) in changes where volumes[id] == nil { volumes[id] = volume }
+        restored.formUnion(new.map(\.id))
+    }
+
+    private func reset(_ bundle: String) {
+        for source in known.values where source.app.bundleIdentifier == bundle {
+            saves.removeValue(forKey: source.id)?.cancel()
+            volumes[source.id] = nil
+        }
+        route()
     }
 
     func togglePlay(_ source: AudioSource) {
@@ -170,6 +249,7 @@ final class Mixer: ObservableObject {
         guard Mixer.canSetVolume else { return }
         switch CapturePermission.status {
         case .granted:
+            restore() // it may have been allowed just now, in System Settings
             action()
         case .denied: needs(.capture, nil)
         case .unknown:
@@ -177,7 +257,9 @@ final class Mixer: ObservableObject {
             asking = true
             CapturePermission.request { [weak self] granted in
                 self?.asking = false
-                if granted { action() }
+                guard granted else { return }
+                self?.restore()
+                action()
             }
         }
     }
@@ -196,6 +278,11 @@ final class Mixer: ObservableObject {
         return withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(id, &a, 0, nil, &size, $0) } == noErr ? value : zero
     }
 
+    /// What tells that an app started or stopped playing. macOS 27 sends nothing for `IsRunningOutput`, and
+    /// `IsRunning` does not change if the app was already using the microphone; its output devices do.
+    private static let playEvents = [address(kAudioProcessPropertyIsRunning),
+                                     address(kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput)]
+
     /// Changes come in groups; one read is enough for all of them.
     private func refresh() {
         guard !pendingRefresh else { return }
@@ -213,18 +300,19 @@ final class Mixer: ObservableObject {
             let ok = AudioObjectGetPropertyData(Mixer.system, &a, 0, nil, &size, &ids) == noErr
             ids = ok ? Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size)) : []
         }
-        var running = Mixer.address(kAudioProcessPropertyIsRunningOutput)
         for (id, process) in processes where !ids.contains(id) {
-            AudioObjectRemovePropertyListenerBlock(id, &running, .main, process.listener)
+            for var event in Mixer.playEvents { AudioObjectRemovePropertyListenerBlock(id, &event, .main, process.listener) }
             processes[id] = nil
         }
         for id in ids where processes[id] == nil {
+            let owner = Mixer.owner(of: Mixer.number(id, kAudioProcessPropertyPID, pid_t(0)))
             let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                if let owner { self?.wake(owner.processIdentifier, process: id) }
                 self?.refresh()
                 self?.media.refreshClients()
             }
-            processes[id] = AudioProcess(app: Mixer.owner(of: Mixer.number(id, kAudioProcessPropertyPID, pid_t(0))), listener: listener)
-            AudioObjectAddPropertyListenerBlock(id, &running, .main, listener)
+            processes[id] = AudioProcess(app: owner, listener: listener)
+            for var event in Mixer.playEvents { AudioObjectAddPropertyListenerBlock(id, &event, .main, listener) }
         }
 
         var found: [pid_t: AudioSource] = [:]
@@ -241,10 +329,14 @@ final class Mixer: ObservableObject {
             if source.media?.playing != true { source.media = client }
             found[source.id] = source
         }
+        known = found
+        restored.formIntersection(found.keys)
+        touched.formIntersection(found.keys)
         volumes = volumes.filter { found[$0.key] != nil }
         muted = muted.filter { found[$0] != nil }
+        restore()
         // Playing first; within each group the order stays the same, so rows do not jump around.
-        let shown = found.values.filter { $0.active || $0.media != nil || volumes[$0.id] != nil || muted.contains($0.id) }
+        let shown = found.values.filter { $0.active || $0.media != nil || touched.contains($0.id) && (volumes[$0.id] != nil || muted.contains($0.id)) }
             .sorted { ($0.active ? 0 : 1, $0.name.lowercased(), $0.id) < ($1.active ? 0 : 1, $1.name.lowercased(), $1.id) }
         if shown != sources { sources = shown }
         updatePlaying()
@@ -280,12 +372,19 @@ final class Mixer: ObservableObject {
 
     // MARK: Volume per app
 
+    /// An app started to play: its sound is silenced until Notch plays it, so this does not wait for `refresh`.
+    private func wake(_ id: pid_t, process: AudioObjectID) {
+        guard #available(macOS 14.2, *), let route = routes[id] as? AppRoute,
+              Mixer.number(process, kAudioProcessPropertyIsRunningOutput, UInt32(0)) != 0 else { return }
+        stops.removeValue(forKey: id)?.cancel()
+        route.run(true)
+    }
+
     private func route() {
         guard #available(macOS 14.2, *) else { return }
         let output = Mixer.defaultOutput()
         for id in Set(routes.keys).union(volumes.keys).union(muted) {
-            let source = sources.first { $0.id == id }
-            guard let source, let output, !source.objects.isEmpty else {
+            guard let source = known[id], let output, !source.objects.isEmpty else {
                 routes[id] = nil
                 stops.removeValue(forKey: id)?.cancel()
                 closes.removeValue(forKey: id)?.cancel()
@@ -555,7 +654,7 @@ struct SourceRow: View {
     var tint: Color
 
     var body: some View {
-        let volume = mixer.volume(source)
+        let volume = mixer.volume(source), saved = mixer.saved(source).map { Int(($0 * 100).rounded()) }
         HStack(spacing: 8) {
             Button { source.show() } label: {
                 Image(nsImage: source.app.icon ?? NSImage()).resizable().frame(width: 24, height: 24).contentShape(Rectangle())
@@ -580,10 +679,18 @@ struct SourceRow: View {
                 ControlButton(symbol: Audio.symbol(volume),
                               label: volume > 0 ? L("Silenciar \(source.name)", "Mute \(source.name)") : L("Repor o som de \(source.name)", "Unmute \(source.name)"),
                               size: 11, side: 26, dim: volume == 0) { mixer.toggleMute(source) }
+                    .overlay(alignment: .topTrailing) {
+                        if let saved {
+                            Circle().fill(tint).frame(width: 5, height: 5).padding(3)
+                                .help(L("Volume guardado: \(saved)%. A 100% deixa de estar guardado.", "Saved volume: \(saved)%. At 100% it is no longer saved."))
+                                .transition(.opacity)
+                        }
+                    }
+                    .animation(.smooth(duration: 0.25), value: saved == nil)
                 TrackBar(fraction: volume, tint: tint, height: 5, live: true) { mixer.set($0, for: source) }
                     .frame(width: 100)
                     .accessibilityElement().accessibilityLabel(L("Volume de \(source.name)", "\(source.name) volume"))
-                    .accessibilityValue("\(Int((volume * 100).rounded()))%")
+                    .accessibilityValue("\(Int((volume * 100).rounded()))%" + (saved == nil ? "" : L(", guardado", ", saved")))
                     .accessibilityAdjustableAction { mixer.set(min(max(volume + ($0 == .increment ? 0.1 : -0.1), 0), 1), for: source) }
             }
         }
