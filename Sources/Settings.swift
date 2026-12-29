@@ -47,6 +47,9 @@ struct Prefs: Codable, Equatable {
     var showTrackButtons = true
     var showSkipButtons = true
     var skipSeconds = 10
+    var showSources = true
+    var showTogether = true
+    var browserControl = false
     // Files and tools
     var showShelf = true
     var openOnDrag = true
@@ -266,6 +269,23 @@ struct SettingsView: View {
                     Picker(L("Saltar", "Skip"), selection: $settings.prefs.skipSeconds) {
                         ForEach(Prefs.skipOptions, id: \.self) { Text(L("\($0) segundos", "\($0) seconds")).tag($0) }
                     }
+                }
+            }
+            Section {
+                Toggle(L("Botão das fontes de som", "Sound sources button"), isOn: $settings.prefs.showSources)
+                if settings.prefs.showSources {
+                    Toggle(L("Mostrar logo todas as que estão a tocar", "Show all that are playing right away"), isOn: $settings.prefs.showTogether)
+                }
+            } footer: {
+                Text(L("Mostra as apps que estão a tocar, cada uma com o seu volume. Mudar o volume de uma app precisa do macOS 14.2 e da autorização para gravar o áudio do sistema: o som passa pelo Notch e nada é guardado.",
+                       "Shows the apps that are playing, each with its own volume. Changing an app's volume needs macOS 14.2 and permission to record system audio: the sound goes through Notch and nothing is saved."))
+            }
+            if settings.prefs.showSources {
+                Section {
+                    Toggle(L("Controlar vídeos no Chrome e no Brave", "Control videos in Chrome and Brave"), isOn: $settings.prefs.browserControl)
+                } footer: {
+                    Text(L("Pausa e retoma vídeos do browser mesmo com outra app a tocar. Liga-se sozinho quando usas o play/pausa do browser no notch pela primeira vez, com um guia para o que faltar.",
+                           "Pauses and resumes browser videos even while another app is playing. It turns on by itself the first time you use the browser's play/pause in the notch, with a guide for whatever is missing."))
                 }
             }
             Section { Button(L("Experimentar", "Try it"), action: preview) }

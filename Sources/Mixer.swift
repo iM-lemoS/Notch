@@ -1,0 +1,594 @@
+import AppKit
+import AudioToolbox
+import CoreAudio
+import SwiftUI
+
+/// An app that is making sound, or that has something to play.
+struct AudioSource: Identifiable, Equatable {
+    var app: NSRunningApplication
+    var objects: [AudioObjectID] = []   // its processes in Core Audio (browsers play from a helper)
+    var audible = false
+    var media: MediaClient?
+
+    var id: pid_t { app.processIdentifier }
+    var name: String { app.localizedName ?? app.bundleIdentifier ?? "?" }
+    var active: Bool { audible || media?.playing == true }
+
+    /// Brings the app forward. With two copies open, by name macOS could bring the wrong one.
+    func show() {
+        let copies = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleIdentifier ?? "")
+        if copies.count < 2, let url = app.bundleURL { NSWorkspace.shared.openApplication(at: url, configuration: .init()) } else { app.activate() }
+    }
+}
+
+/// Lists the apps that are playing and gives each one its own volume.
+/// macOS has no volume per app: when one is changed, its sound is silenced and played again by Notch, quieter.
+/// At 100% nothing is touched, and quitting Notch gives every app its normal volume back.
+final class Mixer: ObservableObject {
+    @Published private(set) var sources: [AudioSource] = []
+    @Published private(set) var volumes: [pid_t: Double] = [:]
+    @Published private(set) var muted: Set<pid_t> = []
+    /// Name of the browser where no video was found, for a few seconds.
+    @Published private(set) var notFound: String?
+    /// Something has to be allowed first; opens the guide.
+    var needs: (Guide.Need, Browser.Outcome?) -> Void = { _, _ in }
+
+    /// Playing for real: a sound without a title only counts after a few seconds, so alerts do not show up.
+    @Published private(set) var steady: Set<pid_t> = []
+    /// The same plus what was paused a moment ago, so that it can be resumed from the same place.
+    @Published private(set) var recent: Set<pid_t> = []
+    private var heardSince: [pid_t: Date] = [:]
+    private var lastPlayed: [pid_t: Date] = [:]
+    private static let alertTime = 3.0, resumeTime = 15.0
+
+    /// How to play and pause an app. macOS only passes commands to the current app, so the others need AppleScript.
+    enum Control { case media, script(String), browser, none }
+
+    static var canSetVolume: Bool { if #available(macOS 14.2, *) { true } else { false } }
+
+    private struct AudioProcess { var app: NSRunningApplication?; var listener: AudioObjectPropertyListenerBlock }
+    private let media: Media
+    private let settings: Settings
+    private var clients: [MediaClient] = []
+    private var processes: [AudioObjectID: AudioProcess] = [:]
+    private var routes: [pid_t: AnyObject] = [:]          // AppRoute, which needs macOS 14.2
+    private var stops: [pid_t: DispatchWorkItem] = [:]
+    private var closes: [pid_t: DispatchWorkItem] = [:]
+    private var pendingRefresh = false
+    private var asking = false
+
+    init(media: Media, settings: Settings) {
+        self.media = media
+        self.settings = settings
+    }
+
+    func start() {
+        media.clientsChanged = { [weak self] in self?.clients = $0; self?.refresh() }
+        for selector in [kAudioHardwarePropertyProcessObjectList, kAudioHardwarePropertyDefaultOutputDevice] {
+            var a = Mixer.address(selector)
+            AudioObjectAddPropertyListenerBlock(Mixer.system, &a, .main) { [weak self] _, _ in self?.refresh() }
+        }
+        refresh()
+    }
+
+    var activeCount: Int { sources.filter(\.active).count }
+    func volume(_ source: AudioSource) -> Double { muted.contains(source.id) ? 0 : volumes[source.id] ?? 1 }
+
+    /// When several apps play at once, the ones besides the current one, which the notch already shows.
+    func others(open: Bool, bundle: String?) -> [AudioSource] {
+        let ids = open ? recent : steady
+        let group = sources.filter { ids.contains($0.id) }
+        guard group.count > 1 else { return [] }
+        let current = group.first { $0.media?.current == true } ?? group.first { $0.app.bundleIdentifier == bundle }
+        return group.filter { $0.id != current?.id }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
+    }
+
+    private func updatePlaying() {
+        let now = Date()
+        var steady: Set<pid_t> = [], recent: Set<pid_t> = [], next = Double.infinity
+        for source in sources {
+            if !source.active { heardSince[source.id] = nil } else {
+                let since = heardSince[source.id] ?? now
+                heardSince[source.id] = since
+                let wait = source.media?.playing == true ? 0 : Mixer.alertTime - now.timeIntervalSince(since)
+                if wait <= 0 { steady.insert(source.id) } else { next = min(next, wait) }
+            }
+            if self.steady.contains(source.id), !steady.contains(source.id) { lastPlayed[source.id] = now } // just stopped
+            if let last = lastPlayed[source.id], !steady.contains(source.id), source.media != nil {
+                let left = Mixer.resumeTime - now.timeIntervalSince(last)
+                if left > 0 { recent.insert(source.id); next = min(next, left) }
+            }
+        }
+        recent.formUnion(steady)
+        let ids = Set(sources.map(\.id))
+        heardSince = heardSince.filter { ids.contains($0.key) }
+        lastPlayed = lastPlayed.filter { ids.contains($0.key) }
+        if steady != self.steady { self.steady = steady }
+        if recent != self.recent { self.recent = recent }
+        guard next.isFinite else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + next + 0.05) { [weak self] in self?.updatePlaying() }
+    }
+
+    func control(_ source: AudioSource) -> Control {
+        let id = source.app.bundleIdentifier ?? ""
+        if ["com.spotify.client", "com.apple.Music"].contains(id) { return .script(id) }
+        if source.media?.current == true { return .media }
+        return Browser.supported.contains(id) ? .browser : .none
+    }
+
+    // MARK: Commands
+
+    func set(_ volume: Double, for source: AudioSource) {
+        authorized { [self] in
+            muted.remove(source.id)
+            volumes[source.id] = volume >= 0.995 ? nil : max(volume, 0)
+            route()
+        }
+    }
+
+    func toggleMute(_ source: AudioSource) {
+        authorized { [self] in
+            if volume(source) > 0 { muted.insert(source.id) } else {
+                muted.remove(source.id)
+                if volumes[source.id] == 0 { volumes[source.id] = nil }
+            }
+            route()
+        }
+    }
+
+    func togglePlay(_ source: AudioSource) {
+        guard let client = source.media else { return }
+        switch control(source) {
+        case .none: source.show()
+        case .media: media.toggle(client)
+        case .script(let id):
+            Media.tell(id, client.playing ? "pause" : "play") { [weak self] result in
+                if result.notAllowed { self?.needs(.automation(source), nil) }
+                self?.media.refreshClients()
+            }
+        case .browser:
+            guard settings.prefs.browserControl else { return needs(.browser(source), nil) }
+            Browser.set(playing: !client.playing, process: source.id, title: client.title) { [weak self] outcome in
+                switch outcome {
+                case .done: self?.notFound = nil
+                case .notFound: self?.showNotFound(source.name)
+                case .scriptingOff, .notAllowed: self?.needs(.browser(source), outcome)
+                }
+                // The page takes a moment to tell macOS that it changed.
+                for delay in [0.1, 0.8] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self?.media.refreshClients() } }
+            }
+        }
+    }
+
+    private func showNotFound(_ name: String) {
+        notFound = name
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.notFound = nil }
+    }
+
+    /// Without permission macOS would hand over silence, so no app is touched before the answer is yes.
+    private func authorized(_ action: @escaping () -> Void) {
+        guard Mixer.canSetVolume else { return }
+        switch CapturePermission.status {
+        case .granted:
+            action()
+        case .denied: needs(.capture, nil)
+        case .unknown:
+            guard !asking else { return }
+            asking = true
+            CapturePermission.request { [weak self] granted in
+                self?.asking = false
+                if granted { action() }
+            }
+        }
+    }
+
+    // MARK: Who is playing
+
+    private static let system = AudioObjectID(kAudioObjectSystemObject)
+
+    fileprivate static func address(_ selector: AudioObjectPropertySelector,
+                                    _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    }
+
+    private static func number<T: BinaryInteger>(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector, _ zero: T) -> T {
+        var a = address(selector), value = zero, size = UInt32(MemoryLayout<T>.size)
+        return withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(id, &a, 0, nil, &size, $0) } == noErr ? value : zero
+    }
+
+    /// Changes come in groups; one read is enough for all of them.
+    private func refresh() {
+        guard !pendingRefresh else { return }
+        pendingRefresh = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            self?.pendingRefresh = false
+            self?.update()
+        }
+    }
+
+    private func update() {
+        var a = Mixer.address(kAudioHardwarePropertyProcessObjectList), size = UInt32(0), ids: [AudioObjectID] = []
+        if AudioObjectGetPropertyDataSize(Mixer.system, &a, 0, nil, &size) == noErr {
+            ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+            let ok = AudioObjectGetPropertyData(Mixer.system, &a, 0, nil, &size, &ids) == noErr
+            ids = ok ? Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size)) : []
+        }
+        var running = Mixer.address(kAudioProcessPropertyIsRunningOutput)
+        for (id, process) in processes where !ids.contains(id) {
+            AudioObjectRemovePropertyListenerBlock(id, &running, .main, process.listener)
+            processes[id] = nil
+        }
+        for id in ids where processes[id] == nil {
+            let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                self?.refresh()
+                self?.media.refreshClients()
+            }
+            processes[id] = AudioProcess(app: Mixer.owner(of: Mixer.number(id, kAudioProcessPropertyPID, pid_t(0))), listener: listener)
+            AudioObjectAddPropertyListenerBlock(id, &running, .main, listener)
+        }
+
+        var found: [pid_t: AudioSource] = [:]
+        for id in ids.sorted() {
+            guard let app = processes[id]?.app else { continue }
+            var source = found[app.processIdentifier] ?? AudioSource(app: app)
+            source.objects.append(id)
+            if Mixer.number(id, kAudioProcessPropertyIsRunningOutput, UInt32(0)) != 0 { source.audible = true }
+            found[source.id] = source
+        }
+        for client in clients where !client.title.isEmpty || client.playing {
+            guard let app = Mixer.owner(of: client.pid) else { continue }
+            var source = found[app.processIdentifier] ?? AudioSource(app: app)
+            if source.media?.playing != true { source.media = client }
+            found[source.id] = source
+        }
+        volumes = volumes.filter { found[$0.key] != nil }
+        muted = muted.filter { found[$0] != nil }
+        // Playing first; within each group the order stays the same, so rows do not jump around.
+        let shown = found.values.filter { $0.active || $0.media != nil || volumes[$0.id] != nil || muted.contains($0.id) }
+            .sorted { ($0.active ? 0 : 1, $0.name.lowercased(), $0.id) < ($1.active ? 0 : 1, $1.name.lowercased(), $1.id) }
+        if shown != sources { sources = shown }
+        updatePlaying()
+        route()
+    }
+
+    /// The app behind a process: browsers, for instance, play sound from a helper process.
+    private static func owner(of pid: pid_t) -> NSRunningApplication? {
+        guard pid > 0 else { return nil }
+        var candidates = [responsiblePID?(pid) ?? pid, pid], parent = parentPID(pid)
+        while parent > 1, candidates.count < 8 {
+            candidates.append(parent)
+            parent = parentPID(parent)
+        }
+        let apps = candidates.compactMap(NSRunningApplication.init(processIdentifier:)).filter {
+            $0.activationPolicy != .prohibited && $0.bundleIdentifier != nil
+        }
+        // An app inside another one is a helper; the user knows the outer one.
+        let app = apps.first { $0.bundleURL?.deletingLastPathComponent().path.contains(".app/") == false } ?? apps.first
+        return app == .current ? nil : app
+    }
+
+    private static func parentPID(_ pid: pid_t) -> pid_t {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? pid_t(info.pbi_ppid) : 0
+    }
+
+    private static let responsiblePID: (@convention(c) (pid_t) -> pid_t)? = {
+        guard let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid") else { return nil }
+        return unsafeBitCast(f, to: (@convention(c) (pid_t) -> pid_t).self)
+    }()
+
+    // MARK: Volume per app
+
+    private func route() {
+        guard #available(macOS 14.2, *) else { return }
+        let output = Mixer.defaultOutput()
+        for id in Set(routes.keys).union(volumes.keys).union(muted) {
+            let source = sources.first { $0.id == id }
+            guard let source, let output, !source.objects.isEmpty else {
+                routes[id] = nil
+                stops.removeValue(forKey: id)?.cancel()
+                closes.removeValue(forKey: id)?.cancel()
+                continue
+            }
+            if volumes[id] == nil, !muted.contains(id) {
+                // Back at 100%: waits a little before letting go, as the slider may still be moving.
+                (routes[id] as? AppRoute)?.gain = 1
+                guard closes[id] == nil else { continue }
+                let work = DispatchWorkItem { [weak self] in
+                    self?.closes[id] = nil
+                    self?.routes[id] = nil
+                    self?.stops.removeValue(forKey: id)?.cancel()
+                }
+                closes[id] = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+                continue
+            }
+            closes.removeValue(forKey: id)?.cancel()
+            let v = Float(volume(source)), gain = v * v // closer to how loudness is heard
+            var route = routes[id] as? AppRoute
+            if route == nil || route?.objects != source.objects || route?.output != output {
+                route = AppRoute(objects: source.objects, output: output, gain: gain) { [weak self] in
+                    self?.volumes[id] = nil
+                    self?.muted.remove(id)
+                    self?.route()
+                }
+                routes[id] = route
+            }
+            route?.gain = gain
+            if source.audible {
+                stops.removeValue(forKey: id)?.cancel()
+                route?.run(true)
+            } else if stops[id] == nil {
+                // Paused: playing silence forever would keep the Mac awake.
+                let work = DispatchWorkItem { [weak route] in route?.run(false) }
+                stops[id] = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+            }
+        }
+    }
+
+    private static func defaultOutput() -> String? {
+        let device = number(system, kAudioHardwarePropertyDefaultOutputDevice, AudioDeviceID(0))
+        var a = address(kAudioDevicePropertyDeviceUID), size = UInt32(MemoryLayout<CFString?>.size)
+        var uid: Unmanaged<CFString>?
+        guard device != 0, AudioObjectGetPropertyData(device, &a, 0, nil, &size, &uid) == noErr else { return nil }
+        return uid?.takeRetainedValue() as String?
+    }
+}
+
+/// "System audio recording" permission. There is no public way to ask for it before starting to listen.
+enum CapturePermission {
+    enum Status { case granted, denied, unknown }
+    private static let service = "kTCCServiceAudioCapture" as CFString
+    private static let tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_NOW)
+
+    static var status: Status {
+        typealias Check = @convention(c) (CFString, CFDictionary?) -> Int
+        guard let f = dlsym(tcc, "TCCAccessPreflight") else { return .denied }
+        switch unsafeBitCast(f, to: Check.self)(service, nil) {
+        case 0: return .granted
+        case 1: return .denied
+        default: return .unknown
+        }
+    }
+
+    static func request(_ done: @escaping (Bool) -> Void) {
+        typealias Ask = @convention(c) (CFString, CFDictionary?, @escaping @convention(block) (Bool) -> Void) -> Void
+        guard let f = dlsym(tcc, "TCCAccessRequest") else { return done(false) }
+        unsafeBitCast(f, to: Ask.self)(service, nil) { granted in DispatchQueue.main.async { done(granted) } }
+    }
+}
+
+/// Silences the processes of an app and plays their sound on the output with another volume.
+@available(macOS 14.2, *)
+final class AppRoute {
+    let objects: [AudioObjectID]
+    let output: String
+    var gain: Float { didSet { level[0] = gain } }
+
+    /// [0]: chosen volume; [1]: current volume, which moves towards it without clicks.
+    private let level = UnsafeMutablePointer<Float>.allocate(capacity: 2)
+    private let io = IO()
+    private var running = false
+
+    /// Core Audio can take a moment to answer: everything here runs outside the main thread, in order.
+    private static let queue = DispatchQueue(label: "notch.mixer", qos: .userInitiated)
+    private final class IO {
+        var tap = AudioObjectID(kAudioObjectUnknown), device = AudioObjectID(kAudioObjectUnknown)
+        var proc: AudioDeviceIOProcID?
+
+        func close() {
+            if let proc {
+                AudioDeviceStop(device, proc)
+                AudioDeviceDestroyIOProcID(device, proc)
+            }
+            if device != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(device) }
+            if tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap) }
+            proc = nil
+            device = AudioObjectID(kAudioObjectUnknown)
+            tap = AudioObjectID(kAudioObjectUnknown)
+        }
+    }
+
+    init(objects: [AudioObjectID], output: String, gain: Float, failed: @escaping () -> Void) {
+        self.objects = objects
+        self.output = output
+        self.gain = gain
+        level[0] = gain
+        level[1] = gain
+        AppRoute.queue.async { [io, level] in
+            let error = AppRoute.open(io, objects, output, level)
+            guard error != noErr else { return }
+            NSLog("Notch: could not change the volume of the app (\(error))")
+            io.close() // gives the app its sound back
+            DispatchQueue.main.async(execute: failed)
+        }
+    }
+
+    deinit {
+        AppRoute.queue.async { [io, level] in
+            io.close()
+            level.deallocate()
+        }
+    }
+
+    func run(_ on: Bool) {
+        guard on != running else { return }
+        running = on
+        AppRoute.queue.async { [io] in
+            guard let proc = io.proc else { return }
+            let error = on ? AudioDeviceStart(io.device, proc) : AudioDeviceStop(io.device, proc)
+            if error != noErr { NSLog("Notch: sound output did not \(on ? "start" : "stop") (\(error))") }
+        }
+    }
+
+    private static func open(_ io: IO, _ objects: [AudioObjectID], _ output: String, _ level: UnsafeMutablePointer<Float>) -> OSStatus {
+        let description = CATapDescription(stereoMixdownOfProcesses: objects)
+        description.name = "Notch"
+        description.isPrivate = true
+        description.muteBehavior = .muted // also while stopped, so that it never resumes at full volume
+        var error = AudioHardwareCreateProcessTap(description, &io.tap)
+        guard error == noErr else { return error }
+        let aggregate: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "Notch", kAudioAggregateDeviceUIDKey: UUID().uuidString,
+            kAudioAggregateDeviceIsPrivateKey: true, kAudioAggregateDeviceIsStackedKey: false,
+            kAudioAggregateDeviceMainSubDeviceKey: output,
+            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: output]],
+            kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString, kAudioSubTapDriftCompensationKey: true]],
+        ]
+        error = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &io.device)
+        guard error == noErr else { return error }
+        error = AudioDeviceCreateIOProcIDWithBlock(&io.proc, io.device, nil) { _, input, _, output, _ in
+            AppRoute.mix(input, output, level)
+        }
+        guard error == noErr, let proc = io.proc else { return error == noErr ? kAudioHardwareUnspecifiedError : error }
+        onlyTap(io.device, proc)
+        return noErr
+    }
+
+    /// Outputs with a microphone (USB headsets) would also turn it on: keeps only the last input, the app's sound.
+    private static func onlyTap(_ device: AudioObjectID, _ proc: @escaping AudioDeviceIOProcID) {
+        var a = Mixer.address(kAudioDevicePropertyIOProcStreamUsage, kAudioObjectPropertyScopeInput), size = UInt32(0)
+        guard AudioObjectGetPropertyDataSize(device, &a, 0, nil, &size) == noErr,
+              Int(size) >= MemoryLayout<AudioHardwareIOProcStreamUsage>.size else { return }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: 8)
+        defer { raw.deallocate() }
+        raw.storeBytes(of: unsafeBitCast(proc, to: UnsafeMutableRawPointer.self), as: UnsafeMutableRawPointer.self)
+        guard AudioObjectGetPropertyData(device, &a, 0, nil, &size, raw) == noErr else { return }
+        let count = Int(raw.load(fromByteOffset: MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mNumberStreams)!, as: UInt32.self))
+        guard count > 1 else { return }
+        let on = raw.advanced(by: MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn)!).assumingMemoryBound(to: UInt32.self)
+        for i in 0..<count { on[i] = i == count - 1 ? 1 : 0 }
+        AudioObjectSetPropertyData(device, &a, 0, nil, size, raw)
+    }
+
+    /// Runs on the audio thread: no memory allocation, locks or objects.
+    static func mix(_ input: UnsafePointer<AudioBufferList>, _ output: UnsafeMutablePointer<AudioBufferList>,
+                    _ level: UnsafeMutablePointer<Float>) {
+        let sources = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+        let targets = UnsafeMutableAudioBufferListPointer(output)
+        for target in targets { if let data = target.mData { memset(data, 0, Int(target.mDataByteSize)) } }
+        guard let source = sources.last, let data = source.mData, source.mNumberChannels > 0 else { return }
+        let from = data.assumingMemoryBound(to: Float.self), channels = Int(source.mNumberChannels)
+        let frames = Int(source.mDataByteSize) / 4 / channels
+        var total = 0
+        for target in targets { total += Int(target.mNumberChannels) }
+        let start = level[1], goal = level[0]
+        var end = start, first = 0
+        for target in targets {
+            let width = Int(target.mNumberChannels)
+            defer { first += width }
+            guard let data = target.mData, width > 0 else { continue }
+            let to = data.assumingMemoryBound(to: Float.self)
+            var current = start
+            for frame in 0..<min(frames, Int(target.mDataByteSize) / 4 / width) {
+                current += (goal - current) * 0.002 // about 10 ms
+                let left = from[frame * channels], right = channels > 1 ? from[frame * channels + 1] : left
+                if total == 1 { to[frame] = (left + right) / 2 * current; continue }
+                if first == 0 { to[frame * width] = left * current }
+                if first <= 1, first + width > 1 { to[frame * width + 1 - first] = right * current }
+            }
+            end = current
+        }
+        level[1] = end
+    }
+}
+
+// MARK: Interface
+
+/// Opens the list of sources; shows how many are playing when there is more than one.
+struct SourcesButton: View {
+    @ObservedObject var mixer: Mixer
+    var tint: Color
+    var action: () -> Void
+
+    var body: some View {
+        if !mixer.sources.isEmpty {
+            ControlButton(symbol: "slider.horizontal.below.square.and.square.filled", label: L("Fontes de som", "Sound sources"), size: 13, side: 30, dim: true, action: action)
+                .overlay(alignment: .topTrailing) {
+                    if mixer.activeCount > 1 {
+                        Text("\(mixer.activeCount)").font(.system(size: 8, weight: .bold)).foregroundStyle(.black)
+                            .frame(minWidth: 13, minHeight: 13).background(Capsule().fill(tint)).allowsHitTesting(false)
+                    }
+                }
+                .transition(.opacity)
+        }
+    }
+}
+
+struct MixerPanel: View {
+    @ObservedObject var mixer: Mixer
+    var tint: Color
+    var back: () -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 2) {
+                ControlButton(symbol: "chevron.left", label: L("Voltar à música", "Back to music"), size: 11, side: 24, dim: true, action: back)
+                Text(L("Fontes de som", "Sound sources")).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                Spacer(minLength: 0)
+            }
+            if let name = mixer.notFound {
+                Text(L("Não encontrei nada para controlar no \(name). Clica no ícone para o abrir.", "Found nothing to control in \(name). Click its icon to open it."))
+                    .font(.system(size: 10)).foregroundStyle(.white.opacity(0.7)).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6)
+            }
+            if mixer.sources.isEmpty {
+                Text(L("Nenhuma app está a tocar", "No app is playing")).font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.5)).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 4) {
+                        ForEach(mixer.sources) { SourceRow(source: $0, mixer: mixer, tint: tint).transition(.opacity) }
+                    }
+                    .animation(.smooth(duration: 0.3), value: mixer.sources.map(\.id))
+                }
+            }
+        }
+    }
+}
+
+struct SourceRow: View {
+    var source: AudioSource
+    @ObservedObject var mixer: Mixer
+    var tint: Color
+
+    var body: some View {
+        let volume = mixer.volume(source)
+        HStack(spacing: 8) {
+            Button { source.show() } label: {
+                Image(nsImage: source.app.icon ?? NSImage()).resizable().frame(width: 24, height: 24).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help(L("Abrir \(source.name)", "Open \(source.name)"))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(source.name).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                if let title = source.media?.title, !title.isEmpty {
+                    Text(title).font(.system(size: 10)).foregroundStyle(.white.opacity(0.55))
+                }
+            }
+            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            if source.media != nil, case .none = mixer.control(source) {
+                ControlButton(symbol: "arrow.up.forward.app", label: L("Abrir \(source.name) para controlar", "Open \(source.name) to control it"),
+                              size: 12, side: 26, dim: true) { source.show() }
+            } else if let media = source.media {
+                ControlButton(symbol: media.playing ? "pause.fill" : "play.fill",
+                              label: media.playing ? L("Pausar \(source.name)", "Pause \(source.name)") : L("Reproduzir \(source.name)", "Play \(source.name)"),
+                              size: 12, side: 26) { mixer.togglePlay(source) }
+            }
+            if Mixer.canSetVolume, !source.objects.isEmpty {
+                ControlButton(symbol: Audio.symbol(volume),
+                              label: volume > 0 ? L("Silenciar \(source.name)", "Mute \(source.name)") : L("Repor o som de \(source.name)", "Unmute \(source.name)"),
+                              size: 11, side: 26, dim: volume == 0) { mixer.toggleMute(source) }
+                TrackBar(fraction: volume, tint: tint, height: 5, live: true) { mixer.set($0, for: source) }
+                    .frame(width: 100)
+                    .accessibilityElement().accessibilityLabel(L("Volume de \(source.name)", "\(source.name) volume"))
+                    .accessibilityValue("\(Int((volume * 100).rounded()))%")
+                    .accessibilityAdjustableAction { mixer.set(min(max(volume + ($0 == .increment ? 0.1 : -0.1), 0), 1), for: source) }
+            }
+        }
+        .padding(.horizontal, 8).frame(height: 36)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(0.08)))
+        .opacity(source.active ? 1 : 0.6)
+    }
+}

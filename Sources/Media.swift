@@ -20,13 +20,32 @@ struct Track: Equatable {
     }
 }
 
+/// An app with something to play, current or not.
+struct MediaClient: Equatable {
+    var pid: pid_t
+    var title: String
+    var playing: Bool
+    var current: Bool // the one macOS sends play and pause to
+}
+
 /// Talks to the helper (see Helper/NotchHelper.m) and publishes what is playing.
 final class Media: ObservableObject {
     @Published private(set) var track: Track?
     @Published private(set) var artwork: NSImage?
+    /// Changes with each new cover, for the crossfade.
+    @Published private(set) var coverID = 0
     @Published private(set) var tint = Media.defaultTint
     /// Cover shrunk to a few pixels: scaled up, it is a blurred backdrop at no cost.
     @Published private(set) var backdrop: NSImage?
+
+    var clientsChanged: ([MediaClient]) -> Void = { _ in }
+
+    // Between two tracks or two apps, macOS reports nothing for a moment, and the cover arrives after the title.
+    // What was there stays until the new one arrives or these seconds pass. The helper's last read is at 2 s.
+    private static let coverGrace = 2.3, trackGrace = 1.0
+    private var coverData: Data?
+    private var pendingCover: DispatchWorkItem?
+    private var pendingEnd: DispatchWorkItem?
 
     static let defaultTint = NSColor(srgbRed: 0.45, green: 0.85, blue: 0.75, alpha: 1)
 
@@ -81,7 +100,10 @@ final class Media: ObservableObject {
     private func helperDied() {
         process = nil
         input = nil
+        pendingEnd?.cancel()
+        pendingEnd = nil
         track = nil
+        clientsChanged([])
         guard !stopping else { return }
         failures += 1
         let delay = min(pow(2, Double(failures)), 60)
@@ -91,6 +113,8 @@ final class Media: ObservableObject {
     // MARK: Commands
 
     func toggle() { send("toggle") }
+    func toggle(_ client: MediaClient) { send("toggle \(client.pid)") }
+    func refreshClients() { send("sources") }
     func next() { send("next") }
     func previous() { send("previous") }
 
@@ -106,13 +130,12 @@ final class Media: ObservableObject {
     /// Spotify ignores the system "seek" but accepts it through AppleScript.
     /// The first time, macOS asks for permission to let Notch control Spotify.
     private func seekSpotify(to seconds: Double) {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        p.arguments = ["-e", "tell application id \"com.spotify.client\" to set player position to \(seconds)"]
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        p.terminationHandler = { [weak self] _ in DispatchQueue.main.async { self?.send("refresh") } }
-        do { try p.run() } catch { send("refresh") }
+        Media.tell("com.spotify.client", "set player position to \(seconds)") { [weak self] _ in self?.send("refresh") }
+    }
+
+    /// Sends an AppleScript command to an app.
+    static func tell(_ bundle: String, _ command: String, done: @escaping (Script.Result) -> Void) {
+        Script.run("tell application id \"\(bundle)\" to \(command)") { done($0) }
     }
 
     func skip(_ seconds: Double) {
@@ -145,13 +168,26 @@ final class Media: ObservableObject {
         failures = 0
         func number(_ key: String) -> Double? { (json[key] as? NSNumber)?.doubleValue }
 
-        if let base64 = json["artwork"] as? String {
-            artwork = Data(base64Encoded: base64).flatMap { $0.isEmpty ? nil : NSImage(data: $0) }
-            tint = artwork.flatMap(Media.accent) ?? Media.defaultTint
-            backdrop = artwork.flatMap(Media.shrink)
+        if let list = json["sources"] as? [[String: Any]] {
+            clientsChanged(list.compactMap { item in
+                guard let pid = (item["pid"] as? NSNumber)?.int32Value else { return nil }
+                return MediaClient(pid: pid, title: item["title"] as? String ?? "", playing: item["playing"] as? Bool ?? false,
+                                   current: item["current"] as? Bool ?? false)
+            })
+            return
         }
+
         let title = json["title"] as? String ?? ""
-        guard !title.isEmpty else { track = nil; return }
+        if let base64 = json["artwork"] as? String {
+            pendingCover?.cancel()
+            pendingCover = nil
+            if let data = Data(base64Encoded: base64), !data.isEmpty { setCover(data) } else { dropCoverLater() }
+        } else if pendingCover != nil, title != track?.title {
+            dropCoverLater() // skipped again before the cover arrived: wait for this one
+        }
+        guard !title.isEmpty else { endLater(); return }
+        pendingEnd?.cancel()
+        pendingEnd = nil
         let new = Track(title: title,
                         artist: json["artist"] as? String ?? "",
                         duration: number("duration") ?? 0,
@@ -161,6 +197,36 @@ final class Media: ObservableObject {
                         playing: json["playing"] as? Bool ?? false,
                         bundle: json["bundle"] as? String)
         if new != track { track = new }
+    }
+
+    private func setCover(_ data: Data?) {
+        guard data != coverData else { return }
+        coverData = data
+        let image = data.flatMap(NSImage.init(data:))
+        artwork = image
+        tint = image.flatMap(Media.accent) ?? Media.defaultTint
+        backdrop = image.flatMap(Media.shrink)
+        coverID += 1
+    }
+
+    private func dropCoverLater() {
+        pendingCover?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.pendingCover = nil
+            self?.setCover(nil)
+        }
+        pendingCover = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Media.coverGrace, execute: work)
+    }
+
+    private func endLater() {
+        guard track != nil, pendingEnd == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.pendingEnd = nil
+            self?.track = nil
+        }
+        pendingEnd = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Media.trackGrace, execute: work)
     }
 
     private static func shrink(_ image: NSImage) -> NSImage? {

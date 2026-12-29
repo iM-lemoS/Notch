@@ -59,7 +59,7 @@ final class NotchController {
         frame = screen.frame
         let metrics = NotchController.metrics(for: screen)
         if metrics != state.metrics { state.metrics = metrics }
-        if !settings.prefs.tabs.contains(state.tab) { state.tab = .music }
+        if !settings.prefs.tabs.contains(state.tab), state.tab != .sources || !settings.prefs.showSources { state.tab = .music }
         let size = metrics.canvas(settings.prefs)
         panel.setFrame(NSRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height,
                               width: size.width, height: size.height), display: true)
@@ -83,7 +83,7 @@ final class NotchController {
     /// Area that opens (or keeps open) the panel.
     private func hotRect() -> NSRect {
         let prefs = settings.prefs
-        var size = state.expanded ? state.metrics.expandedSize(prefs)
+        var size = state.expanded ? state.expandedSize(hub.live, prefs)
             : state.compactSize(hub.live, prefs)
         if state.expanded { size.width += 16; size.height += 10 }
         // Hidden: touching the top center with the pointer is enough.
@@ -174,6 +174,7 @@ final class NotchController {
         case .off: break
         case .tracks: forward ? hub.media.next() : hub.media.previous()
         case .tabs:
+            if state.tab == .sources, !forward { state.tab = .music; return }
             let tabs = settings.prefs.tabs
             let i = (tabs.firstIndex(of: state.tab) ?? 0) + (forward ? 1 : -1)
             if tabs.indices.contains(i) { state.tab = tabs[i] }
@@ -226,6 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings: Settings { hub.settings }
     private var dragCount = 0
     private var settingsWindow: NSWindow?
+    private var guideWindow: GuideWindow?
     private var settingsObserver: AnyCancellable?
     private var notches: [CGDirectDisplayID: NotchController] = [:]
     private var monitors: [Any] = []
@@ -240,6 +242,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hub.media.start()
         hub.battery.start()
         hub.audio.start()
+        hub.mixer.start()
+        guideWindow = GuideWindow(guide: hub.guide)
         settingsObserver = settings.$prefs.dropFirst().removeDuplicates().receive(on: DispatchQueue.main)
             .sink { [weak self] prefs in
                 self?.statusItem.isVisible = prefs.menuBarIcon

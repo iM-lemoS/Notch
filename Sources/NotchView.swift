@@ -7,8 +7,9 @@ typealias LocalState = SwiftUI.State
 
 enum Tab: String, CaseIterable {
     case music, shelf, tools
-    var symbol: String { switch self { case .music: "music.note"; case .shelf: "tray.full.fill"; case .tools: "slider.horizontal.3" } }
-    var label: String { switch self { case .music: L("Música", "Music"); case .shelf: L("Ficheiros", "Files"); case .tools: L("Ferramentas", "Tools") } }
+    case sources // inside Music, without a button of its own in the header
+    var symbol: String { switch self { case .music, .sources: "music.note"; case .shelf: "tray.full.fill"; case .tools: "slider.horizontal.3" } }
+    var label: String { switch self { case .music, .sources: L("Música", "Music"); case .shelf: L("Ficheiros", "Files"); case .tools: L("Ferramentas", "Tools") } }
 }
 
 /// What there is to show in the closed notch.
@@ -16,6 +17,8 @@ struct Live: Equatable {
     var music = false
     var timer = false
     var notice: Notice?
+    var others = 0 // other apps playing at the same time, shown next to the cover
+    var rows = 0   // the same, in the open panel
     /// Text on the right (countdown or notice), which needs more room than the bars.
     var wide: Bool { timer || notice != nil }
 }
@@ -30,17 +33,29 @@ final class Hub {
     let battery = Battery()
     let audio = Audio()
     let notices = Notices()
+    let mixer: Mixer
+    let guide: Guide
     var openSettings: () -> Void = {}
 
     init(defaults: UserDefaults = .standard) {
         settings = Settings(defaults: defaults)
         shelf = Shelf(defaults: defaults)
+        mixer = Mixer(media: media, settings: settings)
+        guide = Guide(settings: settings)
+        mixer.needs = { [guide] in guide.start($0, after: $1) }
     }
 
     var live: Live {
         let p = settings.prefs
         let music = media.track.map { $0.playing || !p.hideWhenPaused } ?? false
-        return Live(music: music, timer: countdown.active && p.compactTimer, notice: notices.current)
+        return Live(music: music, timer: countdown.active && p.compactTimer, notice: notices.current,
+                    others: others(open: false).count, rows: others(open: true).count)
+    }
+
+    static let maxOthers = 2 // the rest are in the list of sources
+    func others(open: Bool) -> [AudioSource] {
+        guard settings.prefs.showSources, settings.prefs.showTogether, media.track != nil else { return [] }
+        return Array(mixer.others(open: open, bundle: media.track?.bundle).prefix(Hub.maxOthers))
     }
 }
 
@@ -59,14 +74,20 @@ struct Metrics: Equatable {
         hasNotch ? notchWidth : p.compactTitle || live.wide ? p.pillTitleWidth : 12
     }
     func wing(_ p: Prefs, _ live: Live) -> CGFloat {
-        live.wide ? max(barHeight + 6, 56) : p.compactArtwork || p.compactBars ? barHeight + 6 : hasNotch ? 0 : 10
+        live.wide ? max(barHeight + 6, 56) : p.compactArtwork || p.compactBars ? barHeight + 6 + extra(p, live) : hasNotch ? 0 : 10
     }
-    func expandedSize(_ p: Prefs) -> CGSize {
-        CGSize(width: max(p.panelWidth, notchWidth + 190), height: header + 168 - (p.showProgress ? 0 : 26))
+    var compactCover: CGFloat { barHeight - 12 }
+    /// Room for the icons of the other apps, next to the cover.
+    private func extra(_ p: Prefs, _ live: Live) -> CGFloat {
+        p.compactArtwork && live.music ? CGFloat(live.others) * (compactCover + 4) : 0
+    }
+    /// `rows`: other apps shown under the controls.
+    func expandedSize(_ p: Prefs, rows: Int = 0) -> CGSize {
+        CGSize(width: max(p.panelWidth, notchWidth + 190), height: header + 168 - (p.showProgress ? 0 : 26) + CGFloat(rows) * 40)
     }
     /// Size of the transparent window: the panel plus room for the shadow and bounce.
     func canvas(_ p: Prefs) -> CGSize {
-        let size = expandedSize(p)
+        let size = expandedSize(p, rows: p.showSources && p.showTogether ? Hub.maxOthers : 0)
         return CGSize(width: size.width + 80, height: size.height + 50)
     }
 }
@@ -87,6 +108,8 @@ final class NotchState: ObservableObject {
         let size = compactSize(live, p)
         return CGSize(width: max(size.width, 220) + 180, height: size.height + 60)
     }
+
+    func expandedSize(_ live: Live, _ p: Prefs) -> CGSize { metrics.expandedSize(p, rows: tab == .music ? live.rows : 0) }
 
     func compactSize(_ live: Live, _ p: Prefs) -> CGSize {
         let full = CGSize(width: metrics.gap(p, live) + metrics.wing(p, live) * 2, height: metrics.barHeight)
@@ -133,6 +156,7 @@ struct NotchView: View {
     @ObservedObject private var settings: Settings
     @ObservedObject private var countdown: Countdown
     @ObservedObject private var notices: Notices
+    @ObservedObject private var mixer: Mixer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(hub: Hub, state: NotchState) {
@@ -142,6 +166,7 @@ struct NotchView: View {
         settings = hub.settings
         countdown = hub.countdown
         notices = hub.notices
+        mixer = hub.mixer
     }
 
     private struct Phase: Equatable { var open: Bool; var size: CGSize; var tab: Tab }
@@ -152,7 +177,7 @@ struct NotchView: View {
         let prefs = settings.prefs
         let live = hub.live
         let gap = metrics.gap(prefs, live), wing = metrics.wing(prefs, live)
-        let panel = metrics.expandedSize(prefs)
+        let panel = state.expandedSize(live, prefs)
         let compact = state.compactSize(live, prefs)
         let hidden = !open && compact.width == 0
         let tint = prefs.artworkTint ? media.tint : settings.tint
@@ -173,7 +198,7 @@ struct NotchView: View {
             }
             .overlay {
                 Backdrop(style: prefs.background, strength: prefs.backgroundStrength, tint: Color(nsColor: tint),
-                         cover: media.track == nil ? nil : media.backdrop, header: metrics.header)
+                         cover: media.track == nil ? nil : media.backdrop, coverID: media.coverID, header: metrics.header)
                     .opacity(open ? 1 : 0)
                     .clipShape(shape)
                     .allowsHitTesting(false)
@@ -207,15 +232,32 @@ struct NotchView: View {
             }
             .overlay(alignment: .topLeading) {
                 if media.track != nil {
-                    let side = open ? Expanded.artwork : metrics.barHeight - 12
-                    Button(action: media.openSource) { Artwork(image: media.artwork, side: side, shape: prefs.artworkShape) }
+                    let side = open ? Expanded.artwork : metrics.compactCover
+                    let start = live.wide ? (wing - side) / 2 : (wing - CGFloat(live.others) * (side + 4) - side) / 2
+                    Button(action: media.openSource) { Artwork(image: media.artwork, id: media.coverID, side: side, shape: prefs.artworkShape) }
                         .buttonStyle(.plain).help(L("Abrir a app que está a tocar", "Open the app that is playing"))
                         .shadow(color: Color(nsColor: tint).opacity(onMusic && prefs.artworkGlow ? 0.75 : 0), radius: onMusic ? 14 : 0)
-                        .offset(x: open ? Expanded.inset : (wing - side) / 2,
+                        .offset(x: open ? Expanded.inset : start,
                                 y: open ? top : hidden ? -metrics.barHeight : 6)
                         .opacity(onMusic || (compactMusic && prefs.compactArtwork && live.notice == nil) ? 1 : 0)
                         .allowsHitTesting(onMusic)
                         .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                // The other apps that are playing, next to the cover.
+                if compactMusic, prefs.compactArtwork, !live.wide {
+                    let side = metrics.compactCover
+                    HStack(spacing: 4) {
+                        ForEach(hub.others(open: false)) { source in
+                            Image(nsImage: source.app.icon ?? NSImage()).resizable().frame(width: side, height: side)
+                                .transition(.opacity)
+                        }
+                    }
+                    .offset(x: (wing - CGFloat(live.others) * (side + 4) - side) / 2 + side + 4, y: 6)
+                    .allowsHitTesting(false)
+                    .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.14)),
+                                            removal: .opacity.animation(.easeOut(duration: 0.06))))
                 }
             }
             .overlay(alignment: .topTrailing) {
@@ -233,6 +275,8 @@ struct NotchView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .animation(motion(open: open, prefs), value: Phase(open: open, size: size, tab: state.tab))
+            .animation(.smooth(duration: Swap.duration), value: tint)
+            .animation(.smooth(duration: Swap.duration), value: media.track == nil)
             .background(alignment: .top) {
                 // Files dropped in one quick move arrive while the panel is still growing. macOS gives them to
                 // whatever is behind where the window is fully clear, so this fills the area, barely visible.
@@ -262,12 +306,21 @@ struct NotchView: View {
     }
 }
 
+/// The change from one track or app to another.
+enum Swap {
+    static let duration = 0.5
+    /// The new image fades in over the old one, which only leaves once covered: the background never shows through.
+    static let cover = AnyTransition.asymmetric(insertion: .opacity,
+                                                removal: .opacity.animation(.linear(duration: 0.05).delay(duration)))
+}
+
 /// Background of the open panel. The top strip stays black to blend with the notch.
 struct Backdrop: View {
     var style: Prefs.Background
     var strength: Double
     var tint: Color
     var cover: NSImage?
+    var coverID: Int
     var header: CGFloat
 
     var body: some View {
@@ -276,17 +329,27 @@ struct Backdrop: View {
                 switch style {
                 case .black: Color.clear
                 case .glow:
-                    RadialGradient(colors: [tint.opacity(0.7 * strength), .clear], center: .bottomLeading,
-                                   startRadius: 0, endRadius: geo.size.width * 0.75)
-                    RadialGradient(colors: [tint.opacity(0.35 * strength), .clear], center: .bottomTrailing,
-                                   startRadius: 0, endRadius: geo.size.width * 0.5)
-                case .cover:
-                    if let cover {
-                        Image(nsImage: cover).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
-                            .frame(width: geo.size.width, height: geo.size.height).opacity(0.65 * strength)
+                    // Solid color with the gradient as a mask, so that the color animates between tracks.
+                    tint.mask {
+                        ZStack {
+                            RadialGradient(colors: [.black.opacity(0.7 * strength), .clear], center: .bottomLeading,
+                                           startRadius: 0, endRadius: geo.size.width * 0.75)
+                            RadialGradient(colors: [.black.opacity(0.35 * strength), .clear], center: .bottomTrailing,
+                                           startRadius: 0, endRadius: geo.size.width * 0.5)
+                        }
                     }
+                case .cover:
+                    ZStack {
+                        if let cover {
+                            Image(nsImage: cover).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+                                .frame(width: geo.size.width, height: geo.size.height).clipped()
+                                .id(coverID).zIndex(Double(coverID)).transition(Swap.cover)
+                        }
+                    }
+                    .compositingGroup().opacity(0.65 * strength)
+                    .animation(.smooth(duration: Swap.duration), value: coverID)
                 case .color:
-                    LinearGradient(colors: [.clear, tint.opacity(0.6 * strength)], startPoint: .top, endPoint: .bottom)
+                    tint.mask(LinearGradient(colors: [.clear, .black.opacity(0.6 * strength)], startPoint: .top, endPoint: .bottom))
                 }
                 LinearGradient(stops: [.init(color: .black, location: 0),
                                        .init(color: .black, location: min(header / max(geo.size.height, 1), 1) * 0.8),
@@ -315,8 +378,12 @@ struct CompactInfo: View {
                 } else { Color.clear }
             }
             .frame(width: wing)
-            Text(title ?? "").font(.system(size: 11, weight: .medium)).lineLimit(1).foregroundStyle(.white.opacity(0.9))
-                .frame(width: gap)
+            ZStack {
+                Text(title ?? "").font(.system(size: 11, weight: .medium)).lineLimit(1).foregroundStyle(.white.opacity(0.9))
+                    .id(title).transition(.opacity)
+            }
+            .frame(width: gap)
+            .animation(.smooth(duration: Swap.duration), value: title)
             Group {
                 if let notice = live.notice {
                     Text(notice.value)
@@ -349,17 +416,22 @@ extension View {
 
 struct Artwork: View {
     var image: NSImage?
+    var id = 0
     var side: CGFloat
     var shape = Prefs.ArtworkShape.rounded
     var body: some View {
         ZStack {
-            if let image {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
-            } else {
-                Color.white.opacity(0.12)
-                Image(systemName: "waveform").font(.system(size: side * 0.4)).foregroundStyle(.white.opacity(0.6))
+            ZStack {
+                if let image {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: side, height: side).clipped()
+                } else {
+                    Color(white: 0.12)
+                    Image(systemName: "waveform").font(.system(size: side * 0.4)).foregroundStyle(.white.opacity(0.6))
+                }
             }
+            .id(id).zIndex(Double(id)).transition(Swap.cover)
         }
+        .animation(.smooth(duration: Swap.duration), value: id)
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: side * (shape == .circle ? 0.5 : shape == .square ? 0.06 : 0.2),
                                     style: shape == .circle ? .circular : .continuous))
@@ -374,6 +446,7 @@ struct Expanded: View {
     let hub: Hub
     @ObservedObject var state: NotchState
     @ObservedObject var media: Media
+    @ObservedObject var mixer: Mixer
     var prefs: Prefs
     var tint: NSColor
     var cascade: Bool
@@ -384,6 +457,7 @@ struct Expanded: View {
         self.hub = hub
         self.state = state
         media = hub.media
+        mixer = hub.mixer
         self.prefs = prefs
         self.tint = tint
         self.cascade = cascade
@@ -398,6 +472,10 @@ struct Expanded: View {
             Group {
                 switch state.tab {
                 case .music: content
+                case .sources:
+                    MixerPanel(mixer: hub.mixer, tint: Color(nsColor: tint)) { state.tab = .music }
+                        .padding(.horizontal, 16).padding(.bottom, 14)
+                        .reveal(1, shown: shown, speed: prefs.speed)
                 case .shelf:
                     ShelfPanel(shelf: hub.shelf, dragging: state.dragging, targeted: state.filesOver, tint: Color(nsColor: tint)) { state.dragging = false }
                         .padding(.horizontal, 16).padding(.bottom, 16)
@@ -412,18 +490,24 @@ struct Expanded: View {
             .transition(.opacity)
         }
         .onAppear { appeared = true }
+        // The message is in the list of sources.
+        .onReceive(mixer.$notFound.dropFirst()) { if $0 != nil, state.tab == .music { state.tab = .sources } }
     }
 
     @ViewBuilder private var content: some View {
         if let track = media.track {
             VStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(track.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                    if prefs.showArtist, !track.artist.isEmpty {
-                        Text(track.artist).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
+                ZStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(track.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                        if prefs.showArtist, !track.artist.isEmpty {
+                            Text(track.artist).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
+                        }
                     }
+                    .lineLimit(1)
+                    .id([track.title, track.artist]).transition(.blurReplace)
                 }
-                .lineLimit(1)
+                .animation(.smooth(duration: Swap.duration), value: [track.title, track.artist])
                 .frame(maxWidth: .infinity, minHeight: Expanded.artwork, maxHeight: Expanded.artwork, alignment: .leading)
                 .padding(.leading, Expanded.artwork + 14).padding(.trailing, prefs.compactBars ? 32 : 0)
                 .reveal(0, shown: shown, speed: prefs.speed)
@@ -450,7 +534,19 @@ struct Expanded: View {
                         ControlButton(symbol: "forward.fill", label: L("Seguinte", "Next"), action: media.next)
                     }
                 }
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .trailing) { sources }
                 .reveal(2, shown: shown, speed: prefs.speed)
+
+                let others = hub.others(open: true)
+                if !others.isEmpty {
+                    VStack(spacing: 4) {
+                        ForEach(others) { SourceRow(source: $0, mixer: mixer, tint: Color(nsColor: tint)).transition(.opacity) }
+                    }
+                    .padding(.horizontal, 16 - Expanded.inset)
+                    .reveal(3, shown: shown, speed: prefs.speed)
+                    .transition(.opacity)
+                }
             }
             .padding(.horizontal, Expanded.inset)
         } else {
@@ -460,8 +556,13 @@ struct Expanded: View {
             }
             .foregroundStyle(.white.opacity(0.5))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottomTrailing) { sources.padding(.trailing, Expanded.inset).padding(.bottom, 14) }
             .reveal(0, shown: shown, speed: prefs.speed)
         }
+    }
+
+    @ViewBuilder private var sources: some View {
+        if prefs.showSources { SourcesButton(mixer: hub.mixer, tint: Color(nsColor: tint)) { state.tab = .sources } }
     }
 }
 
@@ -479,7 +580,7 @@ private struct Header: View {
         HStack(spacing: 2) {
             if prefs.tabs.count > 1 {
                 ForEach(prefs.tabs, id: \.self) { tab in
-                    TabButton(tab: tab, selected: state.tab == tab, badge: tab == .shelf ? shelf.files.count : 0, tint: tint) {
+                    TabButton(tab: tab, selected: state.tab == tab || (tab == .music && state.tab == .sources), badge: tab == .shelf ? shelf.files.count : 0, tint: tint) {
                         state.tab = tab
                     }
                 }
@@ -557,6 +658,7 @@ struct TrackBar: View {
     var fraction: Double
     var tint: Color
     var height: CGFloat
+    var item = ""                        // when this changes, the bar slides to its new value
     var live = false                     // applies while dragging instead of only at the end
     var moved: (Double?) -> Void = { _ in }
     var set: (Double) -> Void
@@ -568,6 +670,7 @@ struct TrackBar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.18))
                 Capsule().fill(tint).frame(width: max(0, geo.size.width * min(max(drag ?? fraction, 0), 1)))
+                    .animation(.smooth(duration: Swap.duration), value: item)
             }
             .frame(height: height + (drag != nil ? 3 : hover ? 1.5 : 0))
             .frame(maxHeight: .infinity)
@@ -603,7 +706,7 @@ struct Progress: View {
             let position = drag.map { $0 * track.duration } ?? track.position(at: context.date)
             HStack(spacing: 8) {
                 Text(clock(position)).frame(width: 46, alignment: .trailing)
-                TrackBar(fraction: track.duration > 0 ? position / track.duration : 0, tint: tint, height: height,
+                TrackBar(fraction: track.duration > 0 ? position / track.duration : 0, tint: tint, height: height, item: track.title,
                          moved: { drag = $0 }, set: { seek($0 * track.duration) })
                     .allowsHitTesting(track.duration > 0)
                 Text(track.duration > 0 ? clock(track.duration) : L("direto", "live")).frame(width: 46, alignment: .leading)
@@ -642,7 +745,20 @@ final class BarsView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func update(playing: Bool, color: NSColor, style: Prefs.BarStyle) {
-        bars.forEach { $0.backgroundColor = color.withAlphaComponent(playing ? 1 : 0.5).cgColor }
+        let new = color.withAlphaComponent(playing ? 1 : 0.5).cgColor
+        for bar in bars where bar.backgroundColor != new {
+            if bar.backgroundColor != nil {
+                let fade = CABasicAnimation(keyPath: "backgroundColor")
+                fade.fromValue = bar.presentation()?.backgroundColor ?? bar.backgroundColor
+                fade.duration = Swap.duration
+                fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                bar.add(fade, forKey: "color")
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            bar.backgroundColor = new
+            CATransaction.commit()
+        }
         guard playing != self.playing || style != self.style else { return }
         self.playing = playing
         self.style = style

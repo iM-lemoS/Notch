@@ -24,8 +24,10 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>To change the volume of each app separately. Nothing is recorded or saved.</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>To skip back and forward in Spotify.</string>
+	<string>To play, pause and skip in the apps you control from the notch.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>MIT License</string>
 </dict>
