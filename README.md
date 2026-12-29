@@ -30,6 +30,10 @@ Spotify, Music, a video in the browser. See the cover, play, pause, skip a few s
 
 Several apps playing at once? They show up together, in the closed notch and under the controls when it opens; the button next to the controls lists them all. Mute or change the volume of each one separately (macOS 14.2 or later). Each app can also play somewhere else, such as music on the speakers and a call on the headphones. Notch remembers both for the next time that app plays. You can also play or pause Spotify and Music at any time. macOS only lets other apps, such as browsers, be played or paused from here while they are the main source, usually the last one that started playing; otherwise the button opens the app. Chrome and Brave have no such limit: the first time you use their button, a short guide helps you turn on what is needed.
 
+### Shows your calendar
+
+The whole month, with a dot for each calendar that has something on that day; pick a day to see its events. Ten minutes before an event, the closed notch starts counting down, and events with a Meet, Zoom, Teams or Webex link get a Join button. It uses the calendars you already have on your Mac, including iCloud, Google and Outlook, and only reads them. The month works without any permission.
+
 ### Keeps your files at hand
 
 Drag files to the notch and it opens. Keep them there, or drop them straight on AirDrop. Later, drag them back out or send them by AirDrop, Messages or Mail. The shelf only remembers where files are: it never copies, moves or deletes them.
@@ -65,6 +69,7 @@ Notch makes no network connections of its own and collects nothing. Settings and
 | Control of Spotify or Music | Spotify ignores the system's seek command, and macOS only passes play and pause to the main source, so Notch uses AppleScript | Skipping and the progress bar do not work in Spotify, nor play and pause in the list of sources; everything else does |
 | Control of Chrome or Brave | To play and pause their videos while another app is playing. Asked only when you first use their button. Notch then guides you to turn on View → Developer → Allow JavaScript from Apple Events in the browser. With that on, any app you allow to control the browser can read and change pages where you are signed in; Notch only touches video and audio | Browser videos can only be played or paused while the browser is the main source |
 | System audio recording | macOS has no volume per app, so Notch silences the app and plays its sound again at the volume you chose. Asked only the first time you change the volume or output of one app; nothing is saved | The volume of each app cannot be changed; everything else works |
+| Full access to your calendars | To show your events and tell you before they start. macOS has no read-only option; Notch never creates or changes events. Asked only when you click "Show my events" | The calendar shows the month without events or alerts |
 | Access to a folder | To show previews of files you left on the shelf | You see a generic icon |
 
 ## Good to know
@@ -90,6 +95,7 @@ git clone https://github.com/iM-lemoS/Notch.git && cd Notch && ./build.sh --inst
 | `Sources/Shelf.swift`, `Sources/Tools.swift` | Files; timer, sound, battery and keep awake |
 | `Sources/Media.swift`, `Helper/NotchHelper.m` | Reading and controlling what is playing |
 | `Sources/Mixer.swift`, `Sources/Browser.swift` | The apps that are playing and the volume of each one; videos in the browser |
+| `Sources/Agenda.swift`, `Sources/CalendarPanel.swift` | Reading events and alerts; the calendar tab |
 | `Sources/Guide.swift` | The guide for what macOS or the browser needs |
 | `Sources/Settings.swift`, `Sources/Language.swift` | Settings; texts in both languages |
 

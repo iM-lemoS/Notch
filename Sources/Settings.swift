@@ -52,6 +52,14 @@ struct Prefs: Codable, Equatable {
     var showTogether = true
     var browserControl = false
     var rememberVolumes = true
+    // Calendar
+    var showCalendar = true
+    var hiddenCalendars: [String] = []
+    var eventMinutes = 10 // 0: no alerts
+    var onlyCalls = false
+    var weekStart = 0 // see MonthGrid
+    var weekNumbers = false
+    var hideEventNames = false
     // Files and tools
     var showShelf = true
     var openOnDrag = true
@@ -63,7 +71,7 @@ struct Prefs: Codable, Equatable {
     var volumeNotices = false
 
     var sideVolume: Bool { showVolume && Mixer.canSetVolume }
-    var tabs: [Tab] { [.music] + (showShelf ? [.shelf] : []) + (showTools ? [.tools] : []) }
+    var tabs: [Tab] { [.music] + (showCalendar ? [.calendar] : []) + (showShelf ? [.shelf] : []) + (showTools ? [.tools] : []) }
 
     /// Ready-made looks: they change appearance only, not behavior.
     static let themes: [(pt: String, en: String, apply: (inout Prefs) -> Void)] = [
@@ -78,6 +86,7 @@ struct Prefs: Codable, Equatable {
     ]
 
     static let skipOptions = [5, 10, 15, 30]
+    static let eventOptions = [0, 5, 10, 15, 30]
 
     /// Reads what was saved on top of the defaults, so that new options in a future
     /// version do not erase earlier choices.
@@ -99,6 +108,7 @@ final class Settings: ObservableObject {
     @Published var prefs: Prefs {
         didSet {
             Language.current = prefs.language
+            MonthGrid.weekStart = prefs.weekStart
             guard prefs != oldValue, let data = try? JSONEncoder().encode(prefs) else { return }
             defaults.set(data, forKey: Settings.key)
         }
@@ -111,6 +121,7 @@ final class Settings: ObservableObject {
         memory = AppMemory(defaults: defaults)
         prefs = Prefs.load(from: defaults.data(forKey: Settings.key))
         Language.current = prefs.language
+        MonthGrid.weekStart = prefs.weekStart
     }
 
     var tint: NSColor {
@@ -124,6 +135,7 @@ final class Settings: ObservableObject {
 
 struct SettingsView: View {
     @ObservedObject var settings: Settings
+    var agenda: Agenda
     var preview: () -> Void
     @LocalState private var login = SMAppService.mainApp.status == .enabled
     @LocalState private var loginError: String?
@@ -134,6 +146,7 @@ struct SettingsView: View {
             motion.tabItem { Label(L("Abrir e fechar", "Open and close"), systemImage: "arrow.up.and.down") }
             look.tabItem { Label(L("Aspeto", "Look"), systemImage: "paintbrush") }
             controls.tabItem { Label(L("Música", "Music"), systemImage: "music.note") }
+            CalendarSettings(settings: settings, agenda: agenda).tabItem { Label(L("Calendário", "Calendar"), systemImage: "calendar") }
             tools.tabItem { Label(L("Ficheiros e ferramentas", "Files and tools"), systemImage: "tray.full") }
         }
         .padding(.top, 8)

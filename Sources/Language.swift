@@ -14,5 +14,13 @@ enum Language: String, Codable, CaseIterable {
     }
 }
 
+extension Language {
+    /// For dates and times: the Mac's own format, unless the user chose another language.
+    static var locale: Locale {
+        let mac = Locale.preferredLanguages.first?.hasPrefix("pt") ?? false
+        return isPortuguese == mac ? .current : Locale(identifier: isPortuguese ? "pt_PT" : "en_US")
+    }
+}
+
 /// Text in both languages, side by side where it is used.
 func L(_ pt: String, _ en: String) -> String { Language.isPortuguese ? pt : en }

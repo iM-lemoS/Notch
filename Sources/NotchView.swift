@@ -6,10 +6,10 @@ import SwiftUI
 typealias LocalState = SwiftUI.State
 
 enum Tab: String, CaseIterable {
-    case music, shelf, tools
+    case music, calendar, shelf, tools
     case sources // inside Music, without a button of its own in the header
-    var symbol: String { switch self { case .music, .sources: "music.note"; case .shelf: "tray.full.fill"; case .tools: "slider.horizontal.3" } }
-    var label: String { switch self { case .music, .sources: L("Música", "Music"); case .shelf: L("Ficheiros", "Files"); case .tools: L("Ferramentas", "Tools") } }
+    var symbol: String { switch self { case .music, .sources: "music.note"; case .calendar: "calendar"; case .shelf: "tray.full.fill"; case .tools: "slider.horizontal.3" } }
+    var label: String { switch self { case .music, .sources: L("Música", "Music"); case .calendar: L("Calendário", "Calendar"); case .shelf: L("Ficheiros", "Files"); case .tools: L("Ferramentas", "Tools") } }
 }
 
 /// What there is to show in the closed notch.
@@ -17,10 +17,13 @@ struct Live: Equatable {
     var music = false
     var timer = false
     var notice: Notice?
+    var event: AgendaAlert?
     var others = 0 // other apps playing at the same time, shown next to the cover
     var rows = 0   // the same, in the open panel
     /// Text on the right (countdown or notice), which needs more room than the bars.
-    var wide: Bool { timer || notice != nil }
+    var wide: Bool { timer || event != nil || notice != nil }
+    /// The name of an event about to start, which has nowhere else to go on a display with a notch.
+    var named: Bool { notice == nil && event?.named == true }
 }
 
 /// Everything the app knows, shared by the notches on all displays.
@@ -34,14 +37,18 @@ final class Hub {
     let audio = Audio()
     let notices = Notices()
     let mixer: Mixer
+    let agenda: Agenda
     let guide: Guide
     var openSettings: () -> Void = {}
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, events: Agenda.Source = .system, now: @escaping () -> Date = Date.init) {
         settings = Settings(defaults: defaults)
+        agenda = Agenda(settings: settings, source: events, now: now)
         shelf = Shelf(defaults: defaults)
         mixer = Mixer(media: media, settings: settings)
         guide = Guide(settings: settings)
+        agenda.needsAccess = { [guide] in guide.start(.calendar) }
+        guide.done = { [agenda] in if $0 == .calendar { agenda.updateAccess() } }
         mixer.needs = { [guide] in guide.start($0, after: $1) }
         mixer.outputLost = { [notices] source, output in
             notices.show(Notice(symbol: "speaker.slash.fill", title: output.name, value: L("\(source.name) em pausa", "\(source.name) paused"), warning: true), for: 5)
@@ -51,7 +58,7 @@ final class Hub {
     var live: Live {
         let p = settings.prefs
         let music = media.track.map { $0.playing || !p.hideWhenPaused } ?? false
-        return Live(music: music, timer: countdown.active && p.compactTimer, notice: notices.current,
+        return Live(music: music, timer: countdown.active && p.compactTimer, notice: notices.current, event: agenda.alert,
                     others: others(open: false).count, rows: others(open: true).count)
     }
 
@@ -77,7 +84,7 @@ struct Metrics: Equatable {
         hasNotch ? notchWidth : p.compactTitle || live.wide ? p.pillTitleWidth : 12
     }
     func wing(_ p: Prefs, _ live: Live) -> CGFloat {
-        live.wide ? max(barHeight + 6, 56) : p.compactArtwork || p.compactBars ? barHeight + 6 + extra(p, live) : hasNotch ? 0 : 10
+        live.named && hasNotch ? 142 : live.wide ? max(barHeight + 6, 56) : p.compactArtwork || p.compactBars ? barHeight + 6 + extra(p, live) : hasNotch ? 0 : 10
     }
     var compactCover: CGFloat { barHeight - 12 }
     /// Room for the icons of the other apps, next to the cover.
@@ -85,13 +92,16 @@ struct Metrics: Equatable {
         p.compactArtwork && live.music ? CGFloat(live.others) * (compactCover + 4) : 0
     }
     /// `rows`: other apps shown under the controls.
-    func expandedSize(_ p: Prefs, rows: Int = 0) -> CGSize {
-        CGSize(width: max(p.panelWidth, notchWidth + 190), height: header + 168 - (p.showProgress ? 0 : 26) + CGFloat(rows) * 40)
+    func expandedSize(_ p: Prefs, rows: Int = 0, calendar: Bool = false) -> CGSize {
+        let width = max(p.panelWidth, notchWidth + (p.tabs.count > 3 ? 206 : 190))
+        if calendar { return CGSize(width: max(width, p.weekNumbers ? 460 : 440), height: header + 220) }
+        return CGSize(width: width, height: header + 168 - (p.showProgress ? 0 : 26) + CGFloat(rows) * 40)
     }
     /// Size of the transparent window: the panel plus room for the shadow and bounce.
     func canvas(_ p: Prefs) -> CGSize {
         let size = expandedSize(p, rows: p.showSources && p.showTogether ? Hub.maxOthers : 0)
-        return CGSize(width: size.width + 80, height: size.height + 50)
+        let month = p.showCalendar ? expandedSize(p, calendar: true) : .zero
+        return CGSize(width: max(size.width, month.width) + 80, height: max(size.height, month.height) + 50)
     }
 }
 
@@ -103,8 +113,16 @@ final class NotchState: ObservableObject {
     @Published var dragging = false // files are being dragged here
     @Published var filesOver = false // files are over the window
     @Published var choosing: pid_t? // app whose output is being chosen
+    @Published var month = MonthGrid(month: Date()).month // on screen in the calendar
+    @Published var day = Calendar.current.startOfDay(for: Date())
+    var overMonth = false // the pointer is over the month: swiping changes it
     @Published var metrics: Metrics
     init(metrics: Metrics) { self.metrics = metrics }
+
+    func showToday() {
+        day = Calendar.current.startOfDay(for: Date())
+        month = MonthGrid(month: day).month
+    }
 
     /// Where dragged files open the panel. It reaches below the notch so that they need not touch
     /// the top edge of the screen, where macOS opens Mission Control.
@@ -113,7 +131,7 @@ final class NotchState: ObservableObject {
         return CGSize(width: max(size.width, 220) + 180, height: size.height + 60)
     }
 
-    func expandedSize(_ live: Live, _ p: Prefs) -> CGSize { metrics.expandedSize(p, rows: tab == .music ? live.rows : 0) }
+    func expandedSize(_ live: Live, _ p: Prefs) -> CGSize { metrics.expandedSize(p, rows: tab == .music ? live.rows : 0, calendar: tab == .calendar) }
 
     func compactSize(_ live: Live, _ p: Prefs) -> CGSize {
         let full = CGSize(width: metrics.gap(p, live) + metrics.wing(p, live) * 2, height: metrics.barHeight)
@@ -161,6 +179,7 @@ struct NotchView: View {
     @ObservedObject private var countdown: Countdown
     @ObservedObject private var notices: Notices
     @ObservedObject private var mixer: Mixer
+    @ObservedObject private var agenda: Agenda
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(hub: Hub, state: NotchState) {
@@ -171,6 +190,7 @@ struct NotchView: View {
         countdown = hub.countdown
         notices = hub.notices
         mixer = hub.mixer
+        agenda = hub.agenda
     }
 
     private struct Phase: Equatable { var open: Bool; var size: CGSize; var tab: Tab; var choosing: Bool }
@@ -218,7 +238,7 @@ struct NotchView: View {
                                                         removal: .opacity.animation(.easeOut(duration: 0.1))))
                         } else if !hidden {
                             CompactInfo(live: live, countdown: countdown, tint: Color(nsColor: tint),
-                                        title: metrics.hasNotch ? nil : compactTitle(live, prefs),
+                                        title: metrics.hasNotch ? nil : compactTitle(live, prefs), name: live.named && metrics.hasNotch ? eventName(live) : nil,
                                         showSymbol: live.notice != nil || !live.music || !prefs.compactArtwork, gap: gap, wing: wing)
                                 .frame(height: metrics.barHeight)
                                 .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.14)),
@@ -243,7 +263,7 @@ struct NotchView: View {
                         .shadow(color: Color(nsColor: tint).opacity(onMusic && prefs.artworkGlow ? 0.75 : 0), radius: onMusic ? 14 : 0)
                         .offset(x: open ? Expanded.inset : start,
                                 y: open ? top : hidden ? -metrics.barHeight : 6)
-                        .opacity(onMusic || (compactMusic && prefs.compactArtwork && live.notice == nil) ? 1 : 0)
+                        .opacity(onMusic || (compactMusic && prefs.compactArtwork && live.notice == nil && !(live.named && metrics.hasNotch)) ? 1 : 0)
                         .allowsHitTesting(onMusic)
                         .transition(.opacity)
                 }
@@ -298,8 +318,13 @@ struct NotchView: View {
 
     private func compactTitle(_ live: Live, _ p: Prefs) -> String? {
         if let notice = live.notice { return notice.title }
+        if live.named || (live.event != nil && !live.music) { return eventName(live) }
         if live.music { return p.compactTitle ? media.track?.title : nil }
         return live.timer ? L("Temporizador", "Timer") : nil
+    }
+
+    private func eventName(_ live: Live) -> String? {
+        live.event.map { $0.events.count > 1 ? L("\($0.events.count) eventos", "\($0.events.count) events") : agenda.title($0.events[0]) }
     }
 
     /// Opens with the chosen bounce; closes faster and with almost none.
@@ -369,16 +394,24 @@ struct CompactInfo: View {
     @ObservedObject var countdown: Countdown
     var tint: Color
     var title: String?
+    var name: String?
     var showSymbol: Bool
     var gap: CGFloat
     var wing: CGFloat
 
     var body: some View {
-        let color = live.notice?.warning == true ? Color.orange : tint
+        let quiet = live.notice == nil && live.event?.urgent == false // gets its color in the last minute
+        let color = live.notice?.warning == true ? Color.orange : quiet ? .white.opacity(0.85) : tint
         HStack(spacing: 0) {
             Group {
-                if live.wide, showSymbol {
-                    Image(systemName: live.notice?.symbol ?? "timer").font(.system(size: 13, weight: .semibold)).foregroundStyle(color)
+                if let name, let event = live.event {
+                    HStack(spacing: 5) {
+                        Capsule().fill(Color(nsColor: event.events[0].color)).frame(width: 3, height: 14)
+                        Text(name).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                    }
+                    .padding(.horizontal, 10).frame(maxWidth: .infinity, alignment: .leading)
+                } else if live.wide, showSymbol {
+                    Image(systemName: live.notice?.symbol ?? (live.event != nil ? "calendar" : "timer")).font(.system(size: 13, weight: .semibold)).foregroundStyle(color)
                 } else { Color.clear }
             }
             .frame(width: wing)
@@ -391,12 +424,15 @@ struct CompactInfo: View {
             Group {
                 if let notice = live.notice {
                     Text(notice.value)
+                } else if let event = live.event {
+                    // Minutes change when the event's own do, not the clock's.
+                    TimelineView(.periodic(from: event.start.addingTimeInterval(-86400), by: 60)) { Text(Agenda.countdown(event.start, max($0.date, Date()))) }
                 } else if live.timer {
                     TimelineView(.periodic(from: .now, by: 0.5)) { Text(Countdown.text(countdown.remaining(at: $0.date))) }
                 } else { Color.clear }
             }
             .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(color)
-            .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 4).frame(width: wing)
+            .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, name == nil ? 4 : 12).frame(width: wing, alignment: name == nil ? .center : .trailing)
         }
     }
 }
@@ -482,6 +518,10 @@ struct Expanded: View {
                 case .music: content
                 case .sources:
                     MixerPanel(mixer: hub.mixer, tint: Color(nsColor: tint)) { state.tab = .music }
+                        .padding(.horizontal, 16).padding(.bottom, 14)
+                        .reveal(1, shown: shown, speed: prefs.speed)
+                case .calendar:
+                    CalendarPanel(agenda: hub.agenda, state: state, prefs: prefs, tint: Color(nsColor: tint))
                         .padding(.horizontal, 16).padding(.bottom, 14)
                         .reveal(1, shown: shown, speed: prefs.speed)
                 case .shelf:
@@ -603,10 +643,11 @@ private struct Header: View {
     var openSettings: () -> Void
 
     var body: some View {
-        HStack(spacing: 2) {
+        let narrow = state.metrics.hasNotch && prefs.tabs.count > 3 // must end before the notch
+        HStack(spacing: narrow ? 1 : 2) {
             if prefs.tabs.count > 1 {
                 ForEach(prefs.tabs, id: \.self) { tab in
-                    TabButton(tab: tab, selected: state.tab == tab || (tab == .music && state.tab == .sources), badge: tab == .shelf ? shelf.files.count : 0, tint: tint) {
+                    TabButton(tab: tab, selected: state.tab == tab || (tab == .music && state.tab == .sources), badge: tab == .shelf ? shelf.files.count : 0, tint: tint, width: narrow ? 22 : 27) {
                         state.tab = tab
                     }
                 }
@@ -626,7 +667,7 @@ private struct Header: View {
             }
             ControlButton(symbol: "gearshape.fill", label: L("Definições", "Settings"), size: 12, side: 26, dim: true, action: openSettings)
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, narrow ? 10 : 12).padding(.trailing, 12)
     }
 }
 
@@ -635,6 +676,7 @@ private struct TabButton: View {
     var selected: Bool
     var badge: Int
     var tint: Color
+    var width: CGFloat
     var action: () -> Void
     @LocalState private var hover = false
 
@@ -642,7 +684,7 @@ private struct TabButton: View {
         Button(action: action) {
             Image(systemName: tab.symbol).font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(selected ? tint : .white.opacity(hover ? 0.9 : 0.5))
-                .frame(width: 27, height: 22)
+                .frame(width: width, height: 22)
                 .background(Capsule().fill(.white.opacity(selected ? 0.14 : hover ? 0.08 : 0)))
                 .overlay(alignment: .topTrailing) {
                     if badge > 0 {

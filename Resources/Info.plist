@@ -24,6 +24,8 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>To show your events in the notch and tell you before they start. Notch only reads them.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>To change the volume of each app separately. Nothing is recorded or saved.</string>
 	<key>NSAppleEventsUsageDescription</key>

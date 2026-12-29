@@ -1,2 +1,3 @@
 "NSAppleEventsUsageDescription" = "Para reproduzir, pausar e saltar nas apps que controlas no notch.";
 "NSAudioCaptureUsageDescription" = "Para mudar o volume de cada app em separado. Nada é gravado nem guardado.";
+"NSCalendarsFullAccessUsageDescription" = "Para mostrar os teus eventos no notch e avisar antes de começarem. O Notch só os lê.";

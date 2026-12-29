@@ -1,2 +1,3 @@
 "NSAppleEventsUsageDescription" = "To play, pause and skip in the apps you control from the notch.";
 "NSAudioCaptureUsageDescription" = "To change the volume of each app separately. Nothing is recorded or saved.";
+"NSCalendarsFullAccessUsageDescription" = "To show your events in the notch and tell you before they start. Notch only reads them.";

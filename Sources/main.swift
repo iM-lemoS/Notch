@@ -170,6 +170,10 @@ final class NotchController {
     }
 
     func swiped(forward: Bool) {
+        if state.tab == .calendar, state.overMonth {
+            state.month = MonthGrid(month: state.month).moved(by: forward ? 1 : -1)
+            return
+        }
         switch settings.prefs.swipe {
         case .off: break
         case .tracks: forward ? hub.media.next() : hub.media.previous()
@@ -184,6 +188,10 @@ final class NotchController {
     private func open() {
         if hub.media.track != nil { state.tab = .music }
         state.choosing = nil
+        state.showToday()
+        hub.agenda.updateAccess()
+        // What the closed notch was showing: the event that is starting, with the button to join.
+        if hub.agenda.alert?.urgent == true { state.tab = .calendar }
         if settings.prefs.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
         state.expanded = true
         panel.ignoresMouseEvents = false
@@ -244,6 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hub.battery.start()
         hub.audio.start()
         hub.mixer.start()
+        hub.agenda.start()
         guideWindow = GuideWindow(guide: hub.guide)
         settingsObserver = settings.$prefs.dropFirst().removeDuplicates().receive(on: DispatchQueue.main)
             .sink { [weak self] prefs in
@@ -405,7 +414,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() {
         if settingsWindow == nil {
-            let view = SettingsView(settings: settings) { [weak self] in self?.notches.values.forEach { $0.preview() } }
+            let view = SettingsView(settings: settings, agenda: hub.agenda) { [weak self] in self?.notches.values.forEach { $0.preview() } }
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
             window.title = L("Definições do Notch", "Notch Settings")
             window.styleMask = [.titled, .closable]

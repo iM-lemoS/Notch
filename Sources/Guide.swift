@@ -9,6 +9,7 @@ final class Guide: ObservableObject {
         case capture                   // volume of one app
         case automation(AudioSource)   // Spotify and Music
         case browser(AudioSource)      // Chrome and Brave
+        case calendar                  // events
     }
 
     @Published private(set) var need: Need?
@@ -16,6 +17,8 @@ final class Guide: ObservableObject {
     @Published private(set) var step = 0
     /// macOS said no before, and does not ask twice: it has to be changed in System Settings.
     @Published private(set) var refused = false
+
+    var done: (Need) -> Void = { _ in }
 
     private let settings: Settings
     private var timer: Timer?
@@ -49,7 +52,11 @@ final class Guide: ObservableObject {
     }
 
     func openPrivacySettings() {
-        let pane = need == .capture ? "Privacy_AudioCapture" : "Privacy_Automation"
+        let pane = switch need {
+        case .capture: "Privacy_AudioCapture"
+        case .calendar: "Privacy_Calendars"
+        default: "Privacy_Automation"
+        }
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
     }
 
@@ -65,6 +72,8 @@ final class Guide: ObservableObject {
         switch need {
         case .capture:
             if CapturePermission.status == .granted { finish() }
+        case .calendar:
+            if Agenda.systemAccess == .allowed { finish() }
         case .automation(let source):
             guard !source.app.isTerminated, let id = source.app.bundleIdentifier else { return close() }
             checking = true
@@ -97,6 +106,7 @@ final class Guide: ObservableObject {
         timer?.invalidate()
         timer = nil
         let done = need
+        if let need { self.done(need) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             if let self, self.finished, self.need == done { self.close() }
         }
@@ -162,6 +172,12 @@ struct GuideView: View {
                             settingsButton
                         }
                         note(L("O som passa pelo Notch só para mudar o volume. Nada é gravado nem guardado.", "The sound goes through Notch only to change the volume. Nothing is recorded or saved."))
+                    case .calendar:
+                        row(0, L("Dá acesso ao Notch", "Give Notch access")) {
+                            text(L("Nas Definições do Sistema, procura **Notch** e escolhe **Acesso total**.", "In System Settings, find **Notch** and choose **Full Access**."))
+                            settingsButton
+                        }
+                        note(L("O macOS chama-lhe acesso total porque não tem uma opção só de leitura. O Notch só lê os eventos: não cria nem altera nada.", "macOS calls it full access because it has no read-only option. Notch only reads the events: it does not create or change anything."))
                     case .automation(let source):
                         row(0, L("Liga \(source.name) na lista", "Turn \(source.name) on in the list")) {
                             text(L("Nas Definições do Sistema, procura **Notch** e liga **\(source.name)**.", "In System Settings, find **Notch** and turn on **\(source.name)**."))
@@ -197,7 +213,7 @@ struct GuideView: View {
 
     private func icon(_ need: Guide.Need) -> NSImage {
         switch need {
-        case .capture: NSApp.applicationIconImage
+        case .capture, .calendar: NSApp.applicationIconImage
         case .automation(let source), .browser(let source): source.app.icon ?? NSApp.applicationIconImage
         }
     }
@@ -205,6 +221,7 @@ struct GuideView: View {
     private func title(_ need: Guide.Need) -> String {
         switch need {
         case .capture: L("Mudar o volume de cada app", "Change the volume of each app")
+        case .calendar: L("Mostrar os teus eventos", "Show your events")
         case .automation(let source), .browser(let source): L("Controlar \(source.name) no notch", "Control \(source.name) from the notch")
         }
     }
@@ -245,6 +262,7 @@ struct GuideView: View {
                 Text(L("Tudo pronto!", "All set!")).font(.system(size: 13, weight: .semibold))
                 switch need {
                 case .capture: text(L("Já podes mudar o volume de cada app no notch.", "You can now change the volume of each app from the notch."))
+                case .calendar: text(L("Os teus eventos já aparecem no notch.", "Your events now show in the notch."))
                 case .automation(let source), .browser(let source):
                     text(L("Já podes pôr \(source.name) a tocar ou em pausa no notch.", "You can now play and pause \(source.name) from the notch."))
                 }
