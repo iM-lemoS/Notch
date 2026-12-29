@@ -1,12 +1,12 @@
 <p align="center"><img src="docs/icon.png" width="160" alt="Ícone do Notch"></p>
 <h1 align="center">Notch</h1>
-<p align="center"><b>O teu Mac tem um notch. Dá-lhe que fazer.</b><br>Controlos de música, ficheiros com AirDrop, temporizador e mais, em todos os ecrãs, só com um passar do rato.<br>Grátis, de código aberto, sem conta e sem período de teste.</p>
+<p align="center"><b>O teu Mac tem um notch. Dá-lhe que fazer.</b><br>Música, som de cada app, calendário, chamadas, ficheiros, teleponto e temporizador, em todos os ecrãs, só com um passar do rato.<br>Grátis, de código aberto, sem conta e sem período de teste.</p>
 <p align="center">
   <a href="https://github.com/iM-lemoS/Notch/releases/latest/download/Notch.zip"><b>⬇ Transferir para Mac</b></a>
   &nbsp;·&nbsp; <a href="docs/pt/notch.mp4">Ver o vídeo</a>
   &nbsp;·&nbsp; <a href="README.md">English</a> &nbsp;·&nbsp; <b>Português</b>
 </p>
-<p align="center"><a href="docs/pt/notch.mp4"><img src="docs/pt/notch.gif" width="820" alt="O vídeo do Notch: o notch abre e mostra controlos de música, ficheiros, temporizador e temas"></a></p>
+<p align="center"><a href="docs/pt/notch.mp4"><img src="docs/pt/notch.gif" width="820" alt="O vídeo do Notch: o notch muda de música, escolhe onde toca cada app, entra numa reunião, silencia o microfone e tira o fundo a uma imagem"></a></p>
 
 ## Instalar
 
@@ -17,6 +17,16 @@
    Só é preciso uma vez por cada transferência.
 
 Preferes ver o código primeiro? [Compila-o tu](#compilar-a-partir-do-código): é um só comando e o macOS não o bloqueia.
+
+### Atualizar
+
+Transfere-o outra vez e substitui a app, ou faz tudo de uma vez no Terminal:
+
+```bash
+pkill -x Notch; curl -L -o /tmp/Notch.zip https://github.com/iM-lemoS/Notch/releases/latest/download/Notch.zip && ditto -x -k /tmp/Notch.zip /Applications && open /Applications/Notch.app
+```
+
+As tuas definições e os ficheiros da prateleira ficam como estavam. As autorizações que deste também, a partir da versão 1.6.1.
 
 **Requisitos:** macOS 14 ou mais recente, em Apple Silicon ou Intel. Foi testado em Apple Silicon com o macOS 27; a versão Intel ainda não foi testada num Mac Intel.
 
@@ -30,13 +40,19 @@ Spotify, Música, um vídeo no browser. Vê a capa, põe a tocar ou em pausa, sa
 
 Várias apps a tocar ao mesmo tempo? Aparecem juntas, no notch fechado e por baixo dos controlos quando ele abre; o botão ao lado dos controlos mostra a lista completa. Silencia ou muda o volume de cada uma em separado (macOS 14.2 ou mais recente). Cada app pode também tocar noutro sítio, como a música nas colunas e a chamada nos auscultadores. O Notch lembra-se das duas coisas para a próxima vez que essa app tocar. Põe também o Spotify e a Música a tocar ou em pausa quando quiseres. Nas outras apps, como os browsers, o macOS só deixa fazê-lo enquanto são a fonte principal, normalmente a última que começou a tocar; nos outros casos, o botão abre a app. O Chrome e o Brave não têm este limite: na primeira vez que usas o botão deles, um guia curto ajuda-te a ligar o que for preciso.
 
+<img src="docs/pt/sources.jpg" alt="Três apps a tocar, cada uma com o seu volume; a música toca na sala">
+
 ### Mostra o teu calendário
 
 O mês completo, com um ponto por cada calendário que tenha algo nesse dia; escolhe um dia para ver os eventos. Dez minutos antes de um evento, o notch fechado começa a contar o tempo, e os eventos com link do Meet, Zoom, Teams ou Webex têm um botão Entrar. Usa os calendários que já tens no Mac, incluindo iCloud, Google e Outlook, e só os lê. O mês funciona sem nenhuma autorização.
 
+<img src="docs/pt/calendar.jpg" alt="O mês e os eventos do dia, um deles com o botão Entrar">
+
 ### Avisa quando o microfone está ligado
 
 Quando uma app começa a usar o microfone, o notch fechado mostra isso e há quanto tempo. Silencias com um clique: o ícone fica vermelho e não sai dali até voltares a ligá-lo, mesmo que mudes de microfone a meio. No fim da chamada, o microfone volta a ficar como estava. Se a chamada estiver no calendário, vês também o nome dela e quanto falta para acabar.
+
+<img src="docs/pt/microphone.jpg" alt="O microfone silenciado no notch durante uma chamada">
 
 ### Guarda os ficheiros à mão
 
@@ -50,7 +66,7 @@ Clica com o botão direito num ficheiro para as pequenas tarefas que costumam pr
 
 Com ⌘ + clique escolhes vários, e o PDF segue a ordem por que os escolheste. O original nunca muda: o resultado é um ficheiro novo ao lado dele, pronto a arrastar. É tudo feito no teu Mac.
 
-<img src="docs/pt/files.jpg" alt="Quatro ficheiros guardados, ao lado dos botões AirDrop, Mensagens e Mail">
+<img src="docs/pt/files.jpg" alt="Três imagens escolhidas na prateleira e o menu com Juntar num PDF">
 
 ### Pequenas ferramentas, sempre ali
 
@@ -62,9 +78,13 @@ Um temporizador que continua a contar no notch fechado, volume, saída de som, u
 
 Cola um texto, ou arrasta um ficheiro `.txt` ou `.md`, e ele vai subindo mesmo por baixo da câmara, para leres a olhar quase para ela. Escolhes a velocidade, o tamanho e a largura. Passa o rato por cima para fazer pausa e desliza com dois dedos para andar para trás ou para a frente. Ou desliga o andamento automático e faz tu o scroll do texto. Se partilhares o ecrã inteiro, os outros podem ver o texto: partilha só uma janela.
 
+<img src="docs/pt/prompter.jpg" alt="Um texto a subir mesmo por baixo da câmara">
+
 ### Dá-te o que acabou de chegar
 
 Fazes uma captura de ecrã ou acaba um download, e o notch fechado mostra-o durante uns segundos. Abres e o ficheiro está lá, pronto a arrastar, enviar por AirDrop ou guardar na prateleira. Os últimos cinco ficam durante uma hora. O ficheiro nunca sai da pasta dele. Vem desligado; liga-se no separador Ficheiros.
+
+<img src="docs/pt/recent.jpg" alt="A última captura de ecrã no notch, pronta a arrastar">
 
 ### Funciona em todos os ecrãs
 
@@ -76,7 +96,7 @@ Os ecrãs sem notch recebem uma pequena pílula no topo, ao centro, com tudo o q
 
 Cinco temas, cinco fundos, incluindo Liquid Glass (o vidro nativo do macOS 26; nas versões anteriores, o mais parecido que há), cor de destaque, forma da capa, estilo das barrinhas, tamanhos e cantos. Abre ao passar o rato ou ao clicar, com os tempos, a velocidade e o ressalto que escolheres. Desliza com dois dedos para mudar de separador ou de faixa. Em português e inglês.
 
-<img src="docs/pt/themes.jpg" alt="Os temas Capa, Disco, Sóbrio e Brilho">
+<img src="docs/pt/themes.jpg" alt="Os temas Brilho, Capa, Disco e Sóbrio">
 
 Abre as definições na roda dentada do notch aberto, no ícone ♪ da barra de menus, ou abrindo o Notch outra vez.
 
@@ -133,4 +153,4 @@ Contribuições são bem-vindas: vê o [CONTRIBUTING.md](CONTRIBUTING.md#portugu
 
 [MIT](LICENSE). O Notch é um projeto independente, sem ligação à Apple, ao Spotify nem a qualquer outra app aqui referida.
 
-O ícone e as imagens do vídeo e dos screenshots foram criados com IA para este projeto; as músicas, capas e ficheiros que aparecem são inventados.
+O ícone foi criado com IA para este projeto. O vídeo, a música e as imagens dele foram feitos com código e mostram a interface da app desenhada com as medidas dela; as músicas, capas, eventos e ficheiros são inventados.

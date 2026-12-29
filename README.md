@@ -1,12 +1,12 @@
 <p align="center"><img src="docs/icon.png" width="160" alt="Notch icon"></p>
 <h1 align="center">Notch</h1>
-<p align="center"><b>Your Mac has a notch. Give it a job.</b><br>Music controls, a file shelf with AirDrop, a timer and more, one hover away on every display.<br>Free, open source, no account, no trial.</p>
+<p align="center"><b>Your Mac has a notch. Give it a job.</b><br>Music, sound for each app, calendar, calls, files, teleprompter and timer, one hover away on every display.<br>Free, open source, no account, no trial.</p>
 <p align="center">
   <a href="https://github.com/iM-lemoS/Notch/releases/latest/download/Notch.zip"><b>⬇ Download for Mac</b></a>
   &nbsp;·&nbsp; <a href="docs/en/notch.mp4">Watch the video</a>
   &nbsp;·&nbsp; <b>English</b> &nbsp;·&nbsp; <a href="README.pt-PT.md">Português</a>
 </p>
-<p align="center"><a href="docs/en/notch.mp4"><img src="docs/en/notch.gif" width="820" alt="The Notch video: the notch opens to show music controls, a file shelf, a timer and themes"></a></p>
+<p align="center"><a href="docs/en/notch.mp4"><img src="docs/en/notch.gif" width="820" alt="The Notch video: the notch changes song, picks where each app plays, joins a meeting, mutes the microphone and removes the background of a picture"></a></p>
 
 ## Install
 
@@ -17,6 +17,16 @@
    You only do this once per download.
 
 Prefer to check the code first? [Build it yourself](#build-from-source): it takes one command, and macOS does not block it.
+
+### Update
+
+Download it again and replace the app, or do it all at once in Terminal:
+
+```bash
+pkill -x Notch; curl -L -o /tmp/Notch.zip https://github.com/iM-lemoS/Notch/releases/latest/download/Notch.zip && ditto -x -k /tmp/Notch.zip /Applications && open /Applications/Notch.app
+```
+
+Your settings and files on the shelf stay as they were. So do the permissions you gave, when updating from 1.6.1 or later.
 
 **Requirements:** macOS 14 or later, Apple Silicon or Intel. It has been tested on Apple Silicon with macOS 27; the Intel build has not been tested on a real Intel Mac.
 
@@ -30,13 +40,19 @@ Spotify, Music, a video in the browser. See the cover, play, pause, skip a few s
 
 Several apps playing at once? They show up together, in the closed notch and under the controls when it opens; the button next to the controls lists them all. Mute or change the volume of each one separately (macOS 14.2 or later). Each app can also play somewhere else, such as music on the speakers and a call on the headphones. Notch remembers both for the next time that app plays. You can also play or pause Spotify and Music at any time. macOS only lets other apps, such as browsers, be played or paused from here while they are the main source, usually the last one that started playing; otherwise the button opens the app. Chrome and Brave have no such limit: the first time you use their button, a short guide helps you turn on what is needed.
 
+<img src="docs/en/sources.jpg" alt="Three apps playing, each with its own volume; the music plays in the living room">
+
 ### Shows your calendar
 
 The whole month, with a dot for each calendar that has something on that day; pick a day to see its events. Ten minutes before an event, the closed notch starts counting down, and events with a Meet, Zoom, Teams or Webex link get a Join button. It uses the calendars you already have on your Mac, including iCloud, Google and Outlook, and only reads them. The month works without any permission.
 
+<img src="docs/en/calendar.jpg" alt="The month and the events of the day, one of them with a Join button">
+
 ### Tells you when the microphone is on
 
 When an app starts using a microphone, the closed notch shows it and for how long. Mute it with one click: the icon turns red and stays there until you turn it back on, even if you change microphone halfway. When the call ends, the microphone goes back to how it was. If the call is in your calendar, you also see its name and how long is left.
+
+<img src="docs/en/microphone.jpg" alt="The microphone muted from the notch during a call">
 
 ### Keeps your files at hand
 
@@ -50,7 +66,7 @@ Right-click a file for the small jobs that usually need another app:
 
 ⌘-click picks several files, and a PDF follows the order you picked them in. The original never changes: the result is a new file next to it, ready to drag. Everything is done on your Mac.
 
-<img src="docs/en/files.jpg" alt="Four files on the shelf, next to AirDrop, Messages and Mail buttons">
+<img src="docs/en/files.jpg" alt="Three pictures picked on the shelf, and the menu with Join in one PDF">
 
 ### Small tools, always there
 
@@ -62,9 +78,13 @@ A timer that keeps counting in the closed notch, volume, sound output, a switch 
 
 Paste a text, or drop in a `.txt` or `.md` file, and it rolls up right below the camera, so you can read it while looking almost at the lens. Choose the speed, size and width. Hover to pause, swipe with two fingers to go back or forward. Or turn off the automatic scrolling and move the text yourself. If you share your whole screen, others may see the text: share just one window.
 
+<img src="docs/en/prompter.jpg" alt="A text rolling up right under the camera">
+
 ### Hands you what has just arrived
 
 Take a screenshot or finish a download, and the closed notch shows it for a few seconds. Open it and the file is there, ready to drag, send by AirDrop or keep on the shelf. The last five stay for an hour. The file never leaves its folder. This is off until you turn it on in the Files tab.
+
+<img src="docs/en/recent.jpg" alt="The latest screenshot in the notch, ready to drag">
 
 ### Works on every display
 
@@ -76,7 +96,7 @@ Screens without a notch get a small pill at the top center, with everything the 
 
 Five themes, five backgrounds, including Liquid Glass (Apple's own on macOS 26, the closest there is before that), accent color, cover shape, bar style, sizes and corners. Open it on hover or on click, with your own delays, speed and bounce. Swipe with two fingers to switch tab or track. In English and Portuguese.
 
-<img src="docs/en/themes.jpg" alt="The Cover, Disc, Plain and Glow themes">
+<img src="docs/en/themes.jpg" alt="The Glow, Cover, Disc and Plain themes">
 
 Open the settings from the gear in the open notch, from the ♪ icon in the menu bar, or by opening Notch again.
 
@@ -133,4 +153,4 @@ Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 [MIT](LICENSE). Notch is an independent project, not affiliated with Apple, Spotify or any other app mentioned here.
 
-The icon and the pictures in the video and screenshots were made with AI image generation for this project; the songs, covers and files shown are invented.
+The icon was made with AI image generation for this project. The video, its music and its pictures were made with code, and show the app's interface drawn from its own measures; the songs, covers, events and files are invented.
