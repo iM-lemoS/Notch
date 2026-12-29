@@ -47,7 +47,6 @@ struct Prefs: Codable, Equatable {
     var showProgress = true
     var showTrackButtons = true
     var showSkipButtons = true
-    var showLoop = true
     var skipSeconds = 10
     var showVolume = true
     var showSources = true
@@ -74,6 +73,8 @@ struct Prefs: Codable, Equatable {
     var promptManual = false // moved by hand, with two fingers
     // Files and tools
     var showShelf = true
+    var reduceQuality = FileTools.Quality.medium
+    var resultsInDownloads = false
     var openOnDrag = true
     var arrivals = false // off until the user says so: it needs access to folders
     var arrivalsInvite = true
@@ -357,7 +358,6 @@ struct SettingsView: View {
                 Toggle(L("Artista", "Artist"), isOn: $settings.prefs.showArtist)
                 Toggle(L("Barra de progresso", "Progress bar"), isOn: $settings.prefs.showProgress)
                 if Mixer.canSetVolume { Toggle(L("Volume da app", "App volume"), isOn: $settings.prefs.showVolume) }
-                Toggle(L("Repetir, nas apps que deixam", "Repeat, in the apps that allow it"), isOn: $settings.prefs.showLoop)
                 Toggle(L("Anterior e seguinte", "Previous and next"), isOn: $settings.prefs.showTrackButtons)
                 Toggle(L("Recuar e avançar", "Skip back and forward"), isOn: $settings.prefs.showSkipButtons)
                 if settings.prefs.showSkipButtons {
@@ -394,6 +394,10 @@ struct SettingsView: View {
                 }
             }
             if settings.prefs.showShelf {
+                Card(L("Ações nos ficheiros", "File actions"), footer: L("Clica com o botão direito num ficheiro. Com ⌘ + clique escolhes vários. O original nunca muda: o resultado é sempre um ficheiro novo.", "Right-click a file. Use ⌘-click to pick several. The original never changes: the result is always a new file.")) {
+                    Choice(L("Ao reduzir imagens", "When making images smaller"), $settings.prefs.reduceQuality, [(.low, L("Muito pequena", "Very small")), (.medium, L("Equilibrada", "Balanced")), (.high, L("Boa qualidade", "Good quality"))])
+                    Choice(L("Guardar resultados", "Save results"), $settings.prefs.resultsInDownloads, [(false, L("Junto ao original", "Next to the original")), (true, "Downloads")])
+                }
                 Card(L("Acabado de chegar", "Just arrived"), footer: L("O macOS vai pedir acesso a cada pasta. O Notch não copia, move nem envia nada. As capturas só chegam quando a miniatura do macOS sai do canto do ecrã; para ser imediato, desliga-a nas opções de captura (⇧⌘5).", "macOS will ask for access to each folder. Notch does not copy, move or send anything. Screenshots arrive only when the macOS thumbnail leaves the corner of the screen; to get them at once, turn it off in the screenshot options (⇧⌘5).")) {
                     Toggle(L("Mostrar ficheiros acabados de chegar", "Show files that have just arrived"), isOn: $settings.prefs.arrivals)
                     if settings.prefs.arrivals {

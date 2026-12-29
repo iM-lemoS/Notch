@@ -50,7 +50,7 @@ final class Hub {
     let microphone: Microphone
     let prompter: Prompter
     let arrivals: Arrivals
-    let loop: Loop
+    let files: FileActions
     let guide: Guide
     var openSettings: () -> Void = {}
 
@@ -63,13 +63,7 @@ final class Hub {
         arrivals = Arrivals(settings: settings, now: now)
         mixer = Mixer(media: media, settings: settings)
         guide = Guide(settings: settings)
-        loop = Loop(media: media, ask: Loop.system(settings))
-        loop.process = { [mixer] in mixer.current(bundle: $0)?.id }
-        loop.refused = { [guide, mixer, settings] bundle, answer in
-            guard let source = mixer.current(bundle: bundle) else { return }
-            Browser.supported.contains(bundle) ? guide.start(.browser(source), after: answer == .notAllowed ? .notAllowed : settings.prefs.browserControl ? .scriptingOff : nil)
-                : guide.start(.automation(source), after: .notAllowed)
-        }
+        files = FileActions(settings: settings, shelf: shelf, arrivals: arrivals, notices: notices)
         agenda.needsAccess = { [guide] in guide.start(.calendar) }
         arrivals.needsAccess = { [guide, arrivals] in guide.start(.folders(arrivals.denied)) }
         guide.done = { [agenda, arrivals] need in
@@ -623,9 +617,10 @@ struct Expanded: View {
                         .reveal(1, shown: shown, speed: prefs.speed)
                 case .shelf:
                     VStack(spacing: 8) {
-                        if !state.dragging { ArrivalsStrip(arrivals: hub.arrivals, shelf: hub.shelf, strip: hub.arrivals.strip(prefs), tint: Color(nsColor: tint)) }
-                        ShelfPanel(shelf: hub.shelf, dragging: state.dragging, targeted: state.filesOver, tint: Color(nsColor: tint)) { state.dragging = false }
+                        if !state.dragging { ArrivalsStrip(arrivals: hub.arrivals, shelf: hub.shelf, actions: hub.files, strip: hub.arrivals.strip(prefs), tint: Color(nsColor: tint)) }
+                        ShelfPanel(shelf: hub.shelf, actions: hub.files, dragging: state.dragging, targeted: state.filesOver, tint: Color(nsColor: tint)) { state.dragging = false }
                     }
+                        .overlay(alignment: .bottom) { FileStatus(actions: hub.files, shelf: hub.shelf, tint: Color(nsColor: tint)) }
                         .padding(.horizontal, 16).padding(.bottom, 16)
                         .reveal(1, shown: shown, speed: prefs.speed)
                 case .tools:
@@ -695,7 +690,6 @@ struct Expanded: View {
                         }
                         .frame(maxWidth: .infinity)
                         .overlay(alignment: .leading) { sources }
-                        .overlay(alignment: .trailing) { if prefs.showLoop { LoopButton(loop: hub.loop, media: media, tint: Color(nsColor: tint)) } }
                         .reveal(2, shown: shown, speed: prefs.speed)
                     }
                     if prefs.sideVolume {
@@ -806,14 +800,13 @@ struct ControlButton: View {
     var size: CGFloat = 15
     var side: CGFloat = 38
     var dim = false
-    var tint: Color?
     var glass = false // visible also without the pointer
     var action: () -> Void
     @LocalState private var hover = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: size, weight: .semibold)).foregroundStyle(tint ?? .white.opacity(dim && !hover ? 0.5 : 1))
+            Image(systemName: symbol).font(.system(size: size, weight: .semibold)).foregroundStyle(.white.opacity(dim && !hover ? 0.5 : 1))
                 .frame(width: side, height: side)
         }
         .buttonStyle(GlassPress(shape: Circle(), glass: glass, rest: glass ? 1 : 0, swell: 1.12))

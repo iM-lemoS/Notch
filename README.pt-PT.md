@@ -26,8 +26,6 @@ Preferes ver o código primeiro? [Compila-o tu](#compilar-a-partir-do-código): 
 
 Spotify, Música, um vídeo no browser. Vê a capa, põe a tocar ou em pausa, salta uns segundos, muda de faixa ou arrasta a barra de progresso, sem saíres do que estás a fazer. Clicar na capa abre a app que está a tocar.
 
-Repete também a lista ou a faixa a partir do notch: as duas na Música e no YouTube Music, a lista no Spotify, e o vídeo nos outros sites abertos no Chrome ou no Brave. O botão só aparece nas apps que o permitem.
-
 <img src="docs/pt/music.jpg" alt="Controlos de música abertos no notch">
 
 Várias apps a tocar ao mesmo tempo? Aparecem juntas, no notch fechado e por baixo dos controlos quando ele abre; o botão ao lado dos controlos mostra a lista completa. Silencia ou muda o volume de cada uma em separado (macOS 14.2 ou mais recente). Cada app pode também tocar noutro sítio, como a música nas colunas e a chamada nos auscultadores. O Notch lembra-se das duas coisas para a próxima vez que essa app tocar. Põe também o Spotify e a Música a tocar ou em pausa quando quiseres. Nas outras apps, como os browsers, o macOS só deixa fazê-lo enquanto são a fonte principal, normalmente a última que começou a tocar; nos outros casos, o botão abre a app. O Chrome e o Brave não têm este limite: na primeira vez que usas o botão deles, um guia curto ajuda-te a ligar o que for preciso.
@@ -43,6 +41,14 @@ Quando uma app começa a usar o microfone, o notch fechado mostra isso e há qua
 ### Guarda os ficheiros à mão
 
 Arrasta ficheiros para o notch e ele abre-se. Guarda-os ali ou larga-os diretamente no AirDrop. Mais tarde, arrasta-os para fora ou envia-os por AirDrop, Mensagens ou Mail. O Notch só guarda a localização dos ficheiros: nunca os copia, move nem apaga.
+
+Clica com o botão direito num ficheiro para as pequenas tarefas que costumam precisar de outra app:
+
+- **Imagens:** converter para JPG, PNG, HEIC ou PDF, reduzir o tamanho, tirar o fundo, copiar o texto que têm
+- **PDF:** juntar vários, também com imagens, ou copiar o texto, mesmo de páginas digitalizadas
+- **Qualquer ficheiro:** comprimir em ZIP, copiar o caminho, mostrar no Finder
+
+Com ⌘ + clique escolhes vários, e o PDF segue a ordem por que os escolheste. O original nunca muda: o resultado é um ficheiro novo ao lado dele, pronto a arrastar. É tudo feito no teu Mac.
 
 <img src="docs/pt/files.jpg" alt="Quatro ficheiros guardados, ao lado dos botões AirDrop, Mensagens e Mail">
 
@@ -84,7 +90,7 @@ O Notch não faz ligações à internet por si nem recolhe nada. As definições
 | Controlar o Chrome ou o Brave | Pôr os vídeos deles a tocar ou em pausa com outra app a tocar. Só pede quando usas o botão deles pela primeira vez. O Notch guia-te depois para ligares Visualização → Programador → Permitir JavaScript de eventos Apple no browser. Com isso ligado, qualquer app que autorizes a controlar o browser pode ler e alterar as páginas onde tens sessão iniciada; o Notch só mexe no vídeo e no áudio | Só dá para pôr vídeos do browser a tocar ou em pausa enquanto ele for a fonte principal |
 | Gravação do áudio do sistema | O macOS não tem volume por app, por isso o Notch silencia a app e volta a tocar o som dela com o volume que escolheste. Só pede quando mudas o volume ou a saída de uma app pela primeira vez; nada é guardado | Não dá para mudar o volume de cada app; o resto funciona |
 | Acesso total aos calendários | Mostrar os teus eventos e avisar antes de começarem. O macOS não tem uma opção só de leitura; o Notch nunca cria nem altera eventos. Só pede quando clicas em "Mostrar os meus eventos" | O calendário mostra o mês, sem eventos nem avisos |
-| Acesso a uma pasta | Mostrar a pré-visualização dos ficheiros da prateleira e, se ligares essa opção, as capturas e os downloads novos. O Notch só vê os nomes do que chega | Vês um ícone genérico, e não aparecem ficheiros novos dessa pasta |
+| Acesso a uma pasta | Mostrar a pré-visualização dos ficheiros da prateleira, guardar os que crias a partir deles e, se ligares essa opção, as capturas e os downloads novos. O Notch só vê os nomes do que chega | Vês um ícone genérico, e não aparecem ficheiros novos dessa pasta |
 
 ## Convém saber
 
@@ -108,13 +114,13 @@ git clone https://github.com/iM-lemoS/Notch.git && cd Notch && ./build.sh --inst
 | `Sources/main.swift` | App, janelas, rato e arrastar |
 | `Sources/NotchView.swift` | A interface do notch e as animações |
 | `Sources/Shelf.swift`, `Sources/Tools.swift` | Ficheiros; temporizador, som, bateria e manter acordado |
+| `Sources/FileActions.swift`, `Sources/FileTools.swift` | O que se pode fazer com os ficheiros; como se faz cada tarefa |
 | `Sources/Media.swift`, `Helper/NotchHelper.m` | Ler e controlar o que está a tocar |
 | `Sources/Mixer.swift`, `Sources/Browser.swift` | As apps que estão a tocar e o volume de cada uma; vídeos no browser |
 | `Sources/Agenda.swift`, `Sources/CalendarPanel.swift` | Leitura dos eventos e avisos; o separador do calendário |
 | `Sources/Microphone.swift` | Microfone em uso, e silenciá-lo |
 | `Sources/Arrivals.swift` | Capturas e downloads novos |
 | `Sources/Style.swift`, `Sources/Glass.swift` | O visual das janelas; o vidro |
-| `Sources/Loop.swift` | Repetir a faixa ou a lista |
 | `Sources/Prompter.swift` | O teleponto e a janela do texto dele |
 | `Sources/Guide.swift` | O guia para o que o macOS ou o browser precisam |
 | `Sources/Settings.swift`, `Sources/Language.swift` | Definições; textos nas duas línguas |

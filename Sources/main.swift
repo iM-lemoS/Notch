@@ -30,6 +30,15 @@ final class FirstMouseHostingView<V: View>: NSHostingView<V> {
 
 /// The notch on one display.
 final class NotchController {
+    /// A menu reaches outside the panel, which waits for it.
+    static private(set) var menuOpen = false
+    static func followMenus() {
+        for (name, open) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in menuOpen = open }
+        }
+    }
+    var isOpen: Bool { state.expanded }
+
     let displayID: CGDirectDisplayID
     private let panel = NotchPanel()
     private let state: NotchState
@@ -214,6 +223,7 @@ final class NotchController {
         if hub.agenda.alert?.urgent == true { state.tab = .calendar }
         if news { state.tab = .shelf }
         hub.arrivals.opened()
+        hub.files.opened()
         if settings.prefs.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
         state.expanded = true
         panel.ignoresMouseEvents = false
@@ -249,7 +259,7 @@ final class NotchController {
 
     private func checkMouse() {
         if state.prompting { return hub.prompter.hold(hotRect().contains(NSEvent.mouseLocation)) }
-        if hotRect().contains(NSEvent.mouseLocation) || Date() < holdUntil
+        if hotRect().contains(NSEvent.mouseLocation) || Date() < max(holdUntil, hub.files.stayUntil) || NotchController.menuOpen
             || (state.expanded && !openedByDrag && NSEvent.pressedMouseButtons != 0) {
             outsideSince = nil
             return
@@ -288,6 +298,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         signal(SIGPIPE, SIG_IGN)
         setupMenu()
         hub.openSettings = { [weak self] in self?.openSettings() }
+        NotchController.followMenus()
+        hub.files.isOpen = { [weak self] in self?.notches.values.contains { $0.isOpen } ?? false }
         connectNotices()
         syncScreens()
         hub.media.start()

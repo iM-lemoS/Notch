@@ -2,7 +2,7 @@ import AppKit
 import QuickLookThumbnailing
 import SwiftUI
 
-/// File shelf. It only stores locations: nothing is copied or moved.
+/// File shelf. It only stores locations: the files stay where they are.
 final class Shelf: ObservableObject {
     @Published private(set) var files: [URL] = []
     @Published private(set) var thumbnails: [URL: NSImage] = [:]
@@ -16,6 +16,13 @@ final class Shelf: ObservableObject {
 
     func add(_ urls: [URL]) {
         for url in urls.map(\.standardizedFileURL) where url.isFileURL && !files.contains(url) { files.append(url) }
+        save()
+    }
+
+    /// What was made from a file goes next to it.
+    func add(_ urls: [URL], after other: URL) {
+        let new = urls.map(\.standardizedFileURL).filter { !files.contains($0) }
+        files.insert(contentsOf: new, at: files.firstIndex(of: other.standardizedFileURL).map { $0 + 1 } ?? files.count)
         save()
     }
 
@@ -83,6 +90,7 @@ final class Shelf: ObservableObject {
 
 struct ShelfPanel: View {
     @ObservedObject var shelf: Shelf
+    @ObservedObject var actions: FileActions
     var dragging: Bool
     var targeted: Bool // files are over the panel, which keeps them wherever they are dropped except on AirDrop
     var tint: Color
@@ -113,16 +121,18 @@ struct ShelfPanel: View {
         HStack(spacing: 12) {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 60, maximum: 76), spacing: 6)], alignment: .leading, spacing: 8) {
-                    ForEach(shelf.files, id: \.self) { ShelfItem(shelf: shelf, url: $0) }
+                    ForEach(shelf.files, id: \.self) { ShelfItem(shelf: shelf, actions: actions, url: $0, tint: tint) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxWidth: .infinity)
             VStack(spacing: 4) {
-                ShelfAction(symbol: "dot.radiowaves.left.and.right", title: "AirDrop") { Shelf.share(shelf.files, via: .sendViaAirDrop) }
-                ShelfAction(symbol: "message.fill", title: L("Mensagens", "Messages")) { Shelf.share(shelf.files, via: .composeMessage) }
-                ShelfAction(symbol: "envelope.fill", title: "Mail") { Shelf.share(shelf.files, via: .composeEmail) }
-                ShelfAction(symbol: "xmark", title: L("Limpar", "Clear"), action: shelf.clear)
+                ShelfAction(symbol: "dot.radiowaves.left.and.right", title: "AirDrop") { Shelf.share(actions.chosen, via: .sendViaAirDrop) }
+                ShelfAction(symbol: "message.fill", title: L("Mensagens", "Messages")) { Shelf.share(actions.chosen, via: .composeMessage) }
+                ShelfAction(symbol: "envelope.fill", title: "Mail") { Shelf.share(actions.chosen, via: .composeEmail) }
+                if actions.selection.isEmpty { ShelfAction(symbol: "xmark", title: L("Limpar", "Clear"), action: shelf.clear) } else {
+                    ShelfAction(symbol: "circle.dashed", title: L("Tirar seleção", "Deselect"), action: actions.deselect)
+                }
             }
             .frame(width: 112)
         }
@@ -131,7 +141,9 @@ struct ShelfPanel: View {
 
 private struct ShelfItem: View {
     @ObservedObject var shelf: Shelf
+    @ObservedObject var actions: FileActions
     var url: URL
+    var tint: Color
     @LocalState private var hover = false
 
     var body: some View {
@@ -144,6 +156,15 @@ private struct ShelfItem: View {
         }
         .frame(width: 60, height: 60)
         .background(Plain(RoundedRectangle(cornerRadius: 9, style: .continuous), amount: hover ? 1 : 0))
+        .modifier(FileBehavior(actions: actions, url: url, tint: tint, entries: entries))
+        .overlay(alignment: .bottomTrailing) {
+            if hover {
+                Button { FileActions.popUp(entries()) } label: {
+                    Image(systemName: "ellipsis.circle.fill").font(.system(size: 14)).foregroundStyle(.black, tint)
+                }
+                .buttonStyle(.plain).padding(.bottom, 13).help(L("O que fazer com este ficheiro", "What to do with this file")).accessibilityLabel(L("Ações", "Actions"))
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if hover {
                 Button { shelf.remove(url) } label: {
@@ -152,12 +173,17 @@ private struct ShelfItem: View {
                 .buttonStyle(.plain).help(L("Tirar da prateleira", "Remove from shelf"))
             }
         }
-        .contentShape(Rectangle())
         .onHover { hover = $0 }
-        .onTapGesture { NSWorkspace.shared.open(url) }
-        .onDrag { NSItemProvider(object: url as NSURL) }
         .onAppear { shelf.loadThumbnail(url) }
         .help(url.lastPathComponent)
+    }
+
+    private func entries() -> [FileActions.Entry] {
+        let urls = actions.targets(url)
+        return actions.menu(url, [FileActions.Entry(title: L("Tirar da prateleira", "Remove from shelf"), symbol: "xmark") {
+            urls.forEach(shelf.remove)
+            actions.deselect()
+        }])
     }
 }
 

@@ -219,6 +219,7 @@ final class Arrivals: ObservableObject {
     private var asked = false // the user has just turned it on
     private var unanswered: Set<URL> = []
     private var batch: [URL] = []
+    private var own: [URL: Date] = [:] // made here: they did not arrive
     private var clearNews: DispatchWorkItem?
     private var expiry: Timer?
 
@@ -288,6 +289,9 @@ final class Arrivals: ObservableObject {
 
     func arrived(_ urls: [URL]) {
         let date = now()
+        own = own.filter { date.timeIntervalSince($0.value) < 60 }
+        let urls = urls.filter { own.removeValue(forKey: $0.standardizedFileURL) == nil }
+        guard !urls.isEmpty else { return }
         for url in urls {
             recents.removeAll { $0.url == url }
             recents.insert(Item(url: url, date: date), at: 0)
@@ -302,6 +306,19 @@ final class Arrivals: ObservableObject {
         let work = DispatchWorkItem { [weak self] in self?.seen() }
         clearNews = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Arrivals.stay, execute: work)
+    }
+
+    /// Files made by the actions go next to the one they came from, without a notice.
+    func made(_ files: [URL], beside origins: [URL: URL]) {
+        let date = now()
+        for file in files {
+            own[file.standardizedFileURL] = date
+            guard let origin = origins[file], let i = recents.firstIndex(where: { $0.url == origin }) else { continue }
+            recents.insert(Item(url: file, date: date), at: i + 1)
+            load(file)
+        }
+        while recents.count > Arrivals.most { recents.remove(at: recents.lastIndex { origins[$0.url] == nil } ?? recents.count - 1) }
+        tidy()
     }
 
     /// The notice has done its job.
@@ -392,6 +409,7 @@ extension WatchedFolder {
 struct ArrivalsStrip: View {
     @ObservedObject var arrivals: Arrivals
     @ObservedObject var shelf: Shelf
+    @ObservedObject var actions: FileActions
     var strip: Arrivals.Strip
     var tint: Color
 
@@ -407,7 +425,7 @@ struct ArrivalsStrip: View {
                 }
                 .font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.5)).padding(.horizontal, 4)
                 HStack(spacing: 6) {
-                    ForEach(arrivals.recents) { RecentItem(arrivals: arrivals, shelf: shelf, url: $0.url, tint: tint).transition(.scale(scale: 0.8).combined(with: .opacity)) }
+                    ForEach(arrivals.recents) { RecentItem(arrivals: arrivals, shelf: shelf, actions: actions, url: $0.url, tint: tint).transition(.scale(scale: 0.8).combined(with: .opacity)) }
                     Spacer(minLength: 0)
                 }
                 .animation(.smooth(duration: 0.25), value: arrivals.recents)
@@ -461,6 +479,7 @@ private struct PillButton: View {
 private struct RecentItem: View {
     @ObservedObject var arrivals: Arrivals
     @ObservedObject var shelf: Shelf
+    @ObservedObject var actions: FileActions
     var url: URL
     var tint: Color
     @LocalState private var hover = false
@@ -470,7 +489,8 @@ private struct RecentItem: View {
             Image(nsImage: arrivals.thumbnails[url] ?? NSImage()).resizable().aspectRatio(contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous)).frame(width: 60, height: 38)
             if hover {
-                HStack(spacing: 2) {
+                HStack(spacing: 0) {
+                    small("ellipsis", L("O que fazer com este ficheiro", "What to do with this file")) { FileActions.popUp(entries()) }
                     small("tray.and.arrow.down.fill", L("Guardar na prateleira", "Keep on the shelf"), keep)
                     small("dot.radiowaves.left.and.right", "AirDrop") { Shelf.share([url], via: .sendViaAirDrop) }
                     small("xmark", L("Tirar dos Recentes", "Remove from Recent")) { arrivals.remove(url) }
@@ -482,29 +502,33 @@ private struct RecentItem: View {
         }
         .frame(width: 66, height: 60)
         .background(Plain(RoundedRectangle(cornerRadius: 9, style: .continuous), amount: hover ? 1 : 0))
-        .contentShape(Rectangle())
+        .modifier(FileBehavior(actions: actions, url: url, tint: tint, entries: entries))
         .onHover { hover = $0 }
-        .onTapGesture { NSWorkspace.shared.open(url) }
-        .onDrag { NSItemProvider(object: url as NSURL) }
-        .contextMenu {
-            Button(L("Abrir", "Open")) { NSWorkspace.shared.open(url) }
-            Button(L("Mostrar no Finder", "Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-            Button(L("Guardar na prateleira", "Keep on the shelf"), action: keep)
-            Divider()
-            Button("AirDrop") { Shelf.share([url], via: .sendViaAirDrop) }
-            Button(L("Mensagens", "Messages")) { Shelf.share([url], via: .composeMessage) }
-            Button("Mail") { Shelf.share([url], via: .composeEmail) }
-        }
         .help(url.lastPathComponent)
     }
 
-    private func keep() {
+    private func entries() -> [FileActions.Entry] {
+        let urls = actions.targets(url)
+        func all(_ title: String, _ symbol: String, _ work: @escaping (URL) -> Void) -> FileActions.Entry {
+            FileActions.Entry(title: title, symbol: symbol) {
+                urls.forEach(work)
+                actions.deselect()
+            }
+        }
+        return actions.menu(url, [
+            all(L("Guardar na prateleira", "Keep on the shelf"), "tray.and.arrow.down") { keep($0) },
+            all(L("Tirar dos Recentes", "Remove from Recent"), "xmark") { arrivals.remove($0) }
+        ])
+    }
+
+    private func keep() { keep(url) }
+    private func keep(_ url: URL) {
         shelf.add([url])
         arrivals.remove(url)
     }
 
     private func small(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).frame(width: 19, height: 14).contentShape(Rectangle()) }
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).frame(width: 16, height: 14).contentShape(Rectangle()) }
             .buttonStyle(.plain).foregroundStyle(.white.opacity(0.9)).help(label).accessibilityLabel(label)
     }
 }

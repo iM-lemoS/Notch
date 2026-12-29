@@ -83,8 +83,7 @@ enum Browser {
             const hit = wanted !== '' && String(names[i]).includes(wanted);
             if (hit !== (turn === 0)) continue;
             try {
-              const answer = w.tabs[i].execute({ javascript: argv[2 + turn] });
-              if (typeof answer === 'string' && answer !== 'no') return answer;
+              if (w.tabs[i].execute({ javascript: argv[2 + turn] }) === 'yes') return 'yes';
             } catch (e) {
               if (e.errorNumber === 12 || e.errorNumber === -1743) throw e;
             }
@@ -98,31 +97,6 @@ enum Browser {
     static func set(playing: Bool, process: pid_t, title: String, done: @escaping (Outcome) -> Void) {
         let codes = playing ? [playCode, resumeCode] : [pauseCode, pauseCode]
         Script.run(script, [String(process), title] + codes, language: "JavaScript") { done(outcome($0)) }
-    }
-
-    /// Repeats the video, or in YouTube Music the song or the list, with the page's own button.
-    /// In a tab that does not have the title of what is playing, only if it is playing something.
-    static func loopCode(_ mode: String?, onlyPlaying: Bool) -> String {
-        """
-        (() => {
-          const want = '\(mode ?? "")', area = m => m.clientWidth * m.clientHeight;
-          const media = [...document.querySelectorAll('video,audio')].filter(m => m.currentSrc && (!\(onlyPlaying) || (!m.paused && !m.muted && m.volume > 0)));
-          if (!media.length) return 'no';
-          const bar = document.querySelector('ytmusic-player-bar[repeat-mode]'), button = bar && bar.querySelector('.repeat button, .repeat');
-          if (button) {
-            const now = () => ({ NONE: 'off', ALL: 'all', ONE: 'one' })[bar.getAttribute('repeat-mode')];
-            for (let i = 0; want && now() !== want && i < 3; i++) button.click();
-            return now() ? 'list ' + now() : 'no';
-          }
-          const m = media.sort((a, b) => a.paused - b.paused || area(b) - area(a))[0];
-          if (want) m.loop = want !== 'off';
-          return 'single ' + (m.loop ? 'one' : 'off');
-        })()
-        """
-    }
-
-    static func loop(_ mode: String?, process: pid_t, title: String, done: @escaping (Script.Result) -> Void) {
-        Script.run(script, [String(process), title, loopCode(mode, onlyPlaying: false), loopCode(mode, onlyPlaying: true)], language: "JavaScript", done: done)
     }
 
     /// Checks whether the browser accepts commands, without touching any page.

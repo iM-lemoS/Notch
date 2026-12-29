@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.5</string>
+	<string>1.6</string>
 	<key>CFBundleVersion</key>
-	<string>8</string>
+	<string>9</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
@@ -31,11 +31,11 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>To show your events in the notch and tell you before they start. Notch only reads them.</string>
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>To show screenshots in the notch as soon as you take them. Notch does not copy, move or send them.</string>
+	<string>To show new screenshots in the notch and save the files you create in it. Notch never changes, moves or sends your files on its own.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>To show files in the notch as soon as they arrive in this folder. Notch does not copy, move or send them.</string>
+	<string>To show new files in the notch and save the files you create in it. Notch never changes, moves or sends your files on its own.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>To show downloads in the notch as soon as they arrive. Notch does not copy, move or send them.</string>
+	<string>To show new downloads in the notch and save the files you create in it. Notch never changes, moves or sends your files on its own.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>MIT License</string>
 </dict>
