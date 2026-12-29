@@ -190,6 +190,7 @@ final class Audio: ObservableObject {
         var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
         guard AudioObjectGetPropertyData(system, &a, 0, nil, &size, &ids) == noErr else { return [] }
         return ids.filter { id in
+            guard text(id, kAudioDevicePropertyDeviceUID)?.hasPrefix(Mixer.devicePrefix) != true else { return false }
             var streams = address(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput), bytes = UInt32(0)
             guard AudioObjectGetPropertyDataSize(id, &streams, 0, nil, &bytes) == noErr, bytes > 0 else { return false }
             var can = address(kAudioDevicePropertyDeviceCanBeDefaultDevice, kAudioObjectPropertyScopeOutput)
@@ -198,11 +199,35 @@ final class Audio: ObservableObject {
         }
     }
 
-    private static func name(_ id: AudioDeviceID) -> String {
-        var a = address(kAudioObjectPropertyName), size = UInt32(MemoryLayout<CFString?>.size)
-        var name: Unmanaged<CFString>?
-        guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &name) == noErr else { return L("Sem saída", "No output") }
-        return name?.takeRetainedValue() as String? ?? L("Sem saída", "No output")
+    private static func name(_ id: AudioDeviceID) -> String { text(id, kAudioObjectPropertyName) ?? L("Sem saída", "No output") }
+
+    // Each output has its own mute and volume, which macOS only shows while it is the Mac's output.
+    private static func device(_ uid: String) -> AudioDeviceID? { outputs().first { text($0, kAudioDevicePropertyDeviceUID) == uid } }
+
+    static func isMuted(_ uid: String) -> Bool {
+        var a = address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput), value = UInt32(0), size = UInt32(4)
+        guard let id = device(uid) else { return false }
+        return AudioObjectGetPropertyData(id, &a, 0, nil, &size, &value) == noErr && value != 0
+    }
+
+    @discardableResult static func setMuted(_ muted: Bool, _ uid: String) -> Bool {
+        var a = address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput), value = UInt32(muted ? 1 : 0)
+        guard let id = device(uid) else { return false }
+        return AudioObjectSetPropertyData(id, &a, 0, nil, 4, &value) == noErr
+    }
+
+    /// Muted, or with the volume at zero.
+    static func isSilent(_ uid: String) -> Bool {
+        var a = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeOutput), value = Float32(1), size = UInt32(4)
+        guard let id = device(uid) else { return false }
+        return isMuted(uid) || AudioObjectGetPropertyData(id, &a, 0, nil, &size, &value) == noErr && value <= 0
+    }
+
+    static func text(_ id: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> String? {
+        var a = address(selector), size = UInt32(MemoryLayout<CFString?>.size)
+        var value: Unmanaged<CFString>?
+        guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &value) == noErr else { return nil }
+        return value?.takeRetainedValue() as String?
     }
 }
 

@@ -28,7 +28,7 @@ Spotify, Music, a video in the browser. See the cover, play, pause, skip a few s
 
 <img src="docs/en/music.jpg" alt="Music controls open in the notch">
 
-Several apps playing at once? They show up together, in the closed notch and under the controls when it opens; the button next to the controls lists them all. Mute or change the volume of each one separately (macOS 14.2 or later): Notch remembers it for the next time that app plays. You can also play or pause Spotify and Music at any time. macOS only lets other apps, such as browsers, be played or paused from here while they are the main source, usually the last one that started playing; otherwise the button opens the app. Chrome and Brave have no such limit: the first time you use their button, a short guide helps you turn on what is needed.
+Several apps playing at once? They show up together, in the closed notch and under the controls when it opens; the button next to the controls lists them all. Mute or change the volume of each one separately (macOS 14.2 or later): Notch remembers it for the next time that app plays. Each app can also play somewhere else, such as music on the speakers and a call on the headphones. You can also play or pause Spotify and Music at any time. macOS only lets other apps, such as browsers, be played or paused from here while they are the main source, usually the last one that started playing; otherwise the button opens the app. Chrome and Brave have no such limit: the first time you use their button, a short guide helps you turn on what is needed.
 
 ### Keeps your files at hand
 

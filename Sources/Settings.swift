@@ -47,6 +47,7 @@ struct Prefs: Codable, Equatable {
     var showTrackButtons = true
     var showSkipButtons = true
     var skipSeconds = 10
+    var showVolume = true
     var showSources = true
     var showTogether = true
     var browserControl = false
@@ -61,6 +62,7 @@ struct Prefs: Codable, Equatable {
     var batteryNotices = true
     var volumeNotices = false
 
+    var sideVolume: Bool { showVolume && Mixer.canSetVolume }
     var tabs: [Tab] { [.music] + (showShelf ? [.shelf] : []) + (showTools ? [.tools] : []) }
 
     /// Ready-made looks: they change appearance only, not behavior.
@@ -267,6 +269,7 @@ struct SettingsView: View {
             Section(L("Mostrar no painel aberto", "Show in the open panel")) {
                 Toggle(L("Artista", "Artist"), isOn: $settings.prefs.showArtist)
                 Toggle(L("Barra de progresso", "Progress bar"), isOn: $settings.prefs.showProgress)
+                if Mixer.canSetVolume { Toggle(L("Volume da app", "App volume"), isOn: $settings.prefs.showVolume) }
                 Toggle(L("Anterior e seguinte", "Previous and next"), isOn: $settings.prefs.showTrackButtons)
                 Toggle(L("Recuar e avançar", "Skip back and forward"), isOn: $settings.prefs.showSkipButtons)
                 if settings.prefs.showSkipButtons {

@@ -22,6 +22,9 @@ struct AudioSource: Identifiable, Equatable {
     }
 }
 
+/// A place to play sound: speakers, headphones, a display.
+struct SoundOutput: Equatable { var uid: String; var name: String }
+
 /// The volume chosen for each app, so that it comes back the next time the app plays.
 /// Silence is never saved: an app that opens without sound would look broken.
 final class VolumeMemory: ObservableObject {
@@ -58,6 +61,15 @@ final class Mixer: ObservableObject {
     @Published private(set) var sources: [AudioSource] = []
     @Published private(set) var volumes: [pid_t: Double] = [:]
     @Published private(set) var muted: Set<pid_t> = []
+    /// Apps that play somewhere other than the Mac's output.
+    @Published private(set) var outputs: [pid_t: SoundOutput] = [:]
+    @Published private(set) var devices: [SoundOutput] = []
+    /// The output chosen for an app was disconnected.
+    var outputLost: (AudioSource, SoundOutput) -> Void = { _, _ in }
+    private var waiting: Set<pid_t> = []                  // their output is disconnected: silent until it comes back
+    private var unmuted: Set<String> = []                 // outputs that were muted before an app was sent there
+    static let devicePrefix = "local.notch.route."
+
     /// Name of the browser where no video was found, for a few seconds.
     @Published private(set) var notFound: String?
     /// Something has to be allowed first; opens the guide.
@@ -102,7 +114,7 @@ final class Mixer: ObservableObject {
 
     func start() {
         media.clientsChanged = { [weak self] in self?.clients = $0; self?.refresh() }
-        for selector in [kAudioHardwarePropertyProcessObjectList, kAudioHardwarePropertyDefaultOutputDevice] {
+        for selector in [kAudioHardwarePropertyProcessObjectList, kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDevices] {
             var a = Mixer.address(selector)
             AudioObjectAddPropertyListenerBlock(Mixer.system, &a, .main) { [weak self] _, _ in self?.refresh() }
         }
@@ -123,8 +135,15 @@ final class Mixer: ObservableObject {
         let ids = open ? recent : steady
         let group = sources.filter { ids.contains($0.id) }
         guard group.count > 1 else { return [] }
-        let current = group.first { $0.media?.current == true } ?? group.first { $0.app.bundleIdentifier == bundle }
+        let current = Mixer.main(group, bundle)
         return group.filter { $0.id != current?.id }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
+    }
+
+    /// The app that the notch shows.
+    func current(bundle: String?) -> AudioSource? { Mixer.main(sources, bundle) }
+
+    private static func main(_ group: [AudioSource], _ bundle: String?) -> AudioSource? {
+        group.first { $0.media?.current == true } ?? group.first { $0.app.bundleIdentifier == bundle }
     }
 
     private func updatePlaying() {
@@ -181,6 +200,45 @@ final class Mixer: ObservableObject {
             touched.insert(source.id)
             route()
         }
+    }
+
+    /// The Mac's output, then each of the others, then back.
+    func nextOutput(_ source: AudioSource) {
+        authorized { [self] in
+            let mac = readOutput()
+            let choices: [SoundOutput?] = [nil] + devices.filter { $0.uid != mac }
+            let now = choices.firstIndex { $0?.uid == outputs[source.id]?.uid } ?? 0
+            let output = choices[(now + 1) % choices.count]
+            outputs[source.id] = output
+            // Choosing it means wanting to hear it, and a mute left from before would be hard to find.
+            if let output, Audio.isMuted(output.uid), Audio.setMuted(false, output.uid) { unmuted.insert(output.uid) }
+            waiting.remove(source.id)
+            touched.insert(source.id)
+            route()
+        }
+    }
+
+    /// Puts back the mute that an output had, unless the Mac itself plays there now.
+    func restoreMutes(all: Bool = false) {
+        let mac = readOutput()
+        for uid in unmuted where all || !outputs.values.contains(where: { $0.uid == uid }) {
+            unmuted.remove(uid)
+            if uid != mac { Audio.setMuted(true, uid) }
+        }
+    }
+
+    func isWaiting(_ source: AudioSource) -> Bool { waiting.contains(source.id) }
+
+    /// Playing on through the Mac could let everyone hear what was in the headphones.
+    private func lost(_ source: AudioSource, _ output: SoundOutput) {
+        if source.media?.playing == true {
+            switch control(source) {
+            case .none: break
+            case .browser where !settings.prefs.browserControl: break
+            default: togglePlay(source)
+            }
+        }
+        outputLost(source, output)
     }
 
     /// Waits for the slider to stop, so that what it goes through on the way to silence is not saved.
@@ -331,12 +389,16 @@ final class Mixer: ObservableObject {
         }
         known = found
         restored.formIntersection(found.keys)
+        waiting.formIntersection(found.keys)
+        outputs = outputs.filter { found[$0.key] != nil }
+        let devices = readDevices()
+        if devices != self.devices { self.devices = devices }
         touched.formIntersection(found.keys)
         volumes = volumes.filter { found[$0.key] != nil }
         muted = muted.filter { found[$0] != nil }
         restore()
         // Playing first; within each group the order stays the same, so rows do not jump around.
-        let shown = found.values.filter { $0.active || $0.media != nil || touched.contains($0.id) && (volumes[$0.id] != nil || muted.contains($0.id)) }
+        let shown = found.values.filter { $0.active || $0.media != nil || touched.contains($0.id) && (volumes[$0.id] != nil || muted.contains($0.id) || outputs[$0.id] != nil) }
             .sorted { ($0.active ? 0 : 1, $0.name.lowercased(), $0.id) < ($1.active ? 0 : 1, $1.name.lowercased(), $1.id) }
         if shown != sources { sources = shown }
         updatePlaying()
@@ -382,15 +444,21 @@ final class Mixer: ObservableObject {
 
     private func route() {
         guard #available(macOS 14.2, *) else { return }
-        let output = Mixer.defaultOutput()
-        for id in Set(routes.keys).union(volumes.keys).union(muted) {
-            guard let source = known[id], let output, !source.objects.isEmpty else {
+        defer { restoreMutes() }
+        let mac = readOutput()
+        for id in Set(routes.keys).union(volumes.keys).union(muted).union(outputs.keys) {
+            let chosen = outputs[id], gone = chosen.map { !devices.contains($0) } ?? false
+            guard let source = known[id], mac != nil || chosen != nil, !source.objects.isEmpty else {
                 routes[id] = nil
                 stops.removeValue(forKey: id)?.cancel()
                 closes.removeValue(forKey: id)?.cancel()
                 continue
             }
-            if volumes[id] == nil, !muted.contains(id) {
+            if let chosen, gone, waiting.insert(id).inserted { lost(source, chosen) } else if !gone { waiting.remove(id) }
+            // nil: silent, without playing anywhere.
+            let output = gone ? nil : chosen?.uid ?? mac
+            if volumes[id] == nil, !muted.contains(id), !gone, output == mac {
+                if let route = routes[id] as? AppRoute, route.output != mac { routes[id] = nil } // was somewhere else: no fade there
                 // Back at 100%: waits a little before letting go, as the slider may still be moving.
                 (routes[id] as? AppRoute)?.gain = 1
                 guard closes[id] == nil else { continue }
@@ -410,6 +478,7 @@ final class Mixer: ObservableObject {
                 route = AppRoute(objects: source.objects, output: output, gain: gain) { [weak self] in
                     self?.volumes[id] = nil
                     self?.muted.remove(id)
+                    self?.outputs[id] = nil
                     self?.route()
                 }
                 routes[id] = route
@@ -426,6 +495,14 @@ final class Mixer: ObservableObject {
             }
         }
     }
+
+    private func readDevices() -> [SoundOutput] {
+        Audio.outputs().compactMap { id in
+            guard let uid = Audio.text(id, kAudioDevicePropertyDeviceUID), let name = Audio.text(id, kAudioObjectPropertyName) else { return nil }
+            return SoundOutput(uid: uid, name: name)
+        }
+    }
+    private func readOutput() -> String? { Mixer.defaultOutput() }
 
     private static func defaultOutput() -> String? {
         let device = number(system, kAudioHardwarePropertyDefaultOutputDevice, AudioDeviceID(0))
@@ -463,7 +540,7 @@ enum CapturePermission {
 @available(macOS 14.2, *)
 final class AppRoute {
     let objects: [AudioObjectID]
-    let output: String
+    let output: String? // nil: only silences the app
     var gain: Float { didSet { level[0] = gain } }
 
     /// [0]: chosen volume; [1]: current volume, which moves towards it without clicks.
@@ -490,7 +567,7 @@ final class AppRoute {
         }
     }
 
-    init(objects: [AudioObjectID], output: String, gain: Float, failed: @escaping () -> Void) {
+    init(objects: [AudioObjectID], output: String?, gain: Float, failed: @escaping () -> Void) {
         self.objects = objects
         self.output = output
         self.gain = gain
@@ -522,15 +599,16 @@ final class AppRoute {
         }
     }
 
-    private static func open(_ io: IO, _ objects: [AudioObjectID], _ output: String, _ level: UnsafeMutablePointer<Float>) -> OSStatus {
+    private static func open(_ io: IO, _ objects: [AudioObjectID], _ output: String?, _ level: UnsafeMutablePointer<Float>) -> OSStatus {
         let description = CATapDescription(stereoMixdownOfProcesses: objects)
         description.name = "Notch"
         description.isPrivate = true
         description.muteBehavior = .muted // also while stopped, so that it never resumes at full volume
         var error = AudioHardwareCreateProcessTap(description, &io.tap)
         guard error == noErr else { return error }
+        guard let output else { return noErr }
         let aggregate: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Notch", kAudioAggregateDeviceUIDKey: UUID().uuidString,
+            kAudioAggregateDeviceNameKey: "Notch", kAudioAggregateDeviceUIDKey: Mixer.devicePrefix + UUID().uuidString,
             kAudioAggregateDeviceIsPrivateKey: true, kAudioAggregateDeviceIsStackedKey: false,
             kAudioAggregateDeviceMainSubDeviceKey: output,
             kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: output]],
@@ -654,7 +732,7 @@ struct SourceRow: View {
     var tint: Color
 
     var body: some View {
-        let volume = mixer.volume(source), saved = mixer.saved(source).map { Int(($0 * 100).rounded()) }
+        let volume = mixer.volume(source)
         HStack(spacing: 8) {
             Button { source.show() } label: {
                 Image(nsImage: source.app.icon ?? NSImage()).resizable().frame(width: 24, height: 24).contentShape(Rectangle())
@@ -662,7 +740,9 @@ struct SourceRow: View {
             .buttonStyle(.plain).help(L("Abrir \(source.name)", "Open \(source.name)"))
             VStack(alignment: .leading, spacing: 1) {
                 Text(source.name).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
-                if let title = source.media?.title, !title.isEmpty {
+                if mixer.outputs[source.id] != nil {
+                    OutputStatus(source: source, mixer: mixer, tint: tint)
+                } else if let title = source.media?.title, !title.isEmpty {
                     Text(title).font(.system(size: 10)).foregroundStyle(.white.opacity(0.55))
                 }
             }
@@ -676,26 +756,139 @@ struct SourceRow: View {
                               size: 12, side: 26) { mixer.togglePlay(source) }
             }
             if Mixer.canSetVolume, !source.objects.isEmpty {
-                ControlButton(symbol: Audio.symbol(volume),
-                              label: volume > 0 ? L("Silenciar \(source.name)", "Mute \(source.name)") : L("Repor o som de \(source.name)", "Unmute \(source.name)"),
-                              size: 11, side: 26, dim: volume == 0) { mixer.toggleMute(source) }
-                    .overlay(alignment: .topTrailing) {
-                        if let saved {
-                            Circle().fill(tint).frame(width: 5, height: 5).padding(3)
-                                .help(L("Volume guardado: \(saved)%. A 100% deixa de estar guardado.", "Saved volume: \(saved)%. At 100% it is no longer saved."))
-                                .transition(.opacity)
-                        }
-                    }
-                    .animation(.smooth(duration: 0.25), value: saved == nil)
+                OutputButton(source: source, mixer: mixer)
+                MuteButton(source: source, mixer: mixer, tint: tint)
                 TrackBar(fraction: volume, tint: tint, height: 5, live: true) { mixer.set($0, for: source) }
-                    .frame(width: 100)
-                    .accessibilityElement().accessibilityLabel(L("Volume de \(source.name)", "\(source.name) volume"))
-                    .accessibilityValue("\(Int((volume * 100).rounded()))%" + (saved == nil ? "" : L(", guardado", ", saved")))
-                    .accessibilityAdjustableAction { mixer.set(min(max(volume + ($0 == .increment ? 0.1 : -0.1), 0), 1), for: source) }
+                    .frame(width: 84)
+                    .modifier(VolumeAccess(source: source, mixer: mixer))
             }
         }
         .padding(.horizontal, 8).frame(height: 36)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(0.08)))
         .opacity(source.active ? 1 : 0.6)
+    }
+}
+
+struct MuteButton: View {
+    var source: AudioSource
+    @ObservedObject var mixer: Mixer
+    var tint: Color
+
+    var body: some View {
+        let volume = mixer.volume(source), saved = mixer.saved(source).map { Int(($0 * 100).rounded()) }
+        ControlButton(symbol: Audio.symbol(volume),
+                      label: volume > 0 ? L("Silenciar \(source.name)", "Mute \(source.name)") : L("Repor o som de \(source.name)", "Unmute \(source.name)"),
+                      size: 11, side: 26, dim: volume == 0) { mixer.toggleMute(source) }
+            .overlay(alignment: .topTrailing) {
+                if let saved {
+                    Circle().fill(tint).frame(width: 5, height: 5).padding(3)
+                        .help(L("Volume guardado: \(saved)%. A 100% deixa de estar guardado.", "Saved volume: \(saved)%. At 100% it is no longer saved."))
+                        .transition(.opacity)
+                }
+            }
+            .animation(.smooth(duration: 0.25), value: saved == nil)
+    }
+}
+
+/// Changes where one app plays. Only shown when there is a choice.
+struct OutputButton: View {
+    var source: AudioSource
+    @ObservedObject var mixer: Mixer
+
+    var body: some View {
+        let output = mixer.outputs[source.id]
+        if mixer.devices.count > 1 || output != nil {
+            ControlButton(symbol: output == nil ? "hifispeaker" : "hifispeaker.fill",
+                          label: L("Mudar a saída de som de \(source.name)", "Change where \(source.name) plays"),
+                          size: 11, side: 26, dim: output == nil) { mixer.nextOutput(source) }
+        }
+    }
+}
+
+/// Where the app is playing, when it is not the Mac's output, and what may keep it from being heard.
+struct OutputStatus: View {
+    var source: AudioSource
+    @ObservedObject var mixer: Mixer
+    var tint: Color
+
+    var body: some View {
+        if let output = mixer.outputs[source.id] {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                Text(text(output)).font(.system(size: 10)).foregroundStyle(tint).lineLimit(1)
+            }
+        }
+    }
+
+    private func text(_ output: SoundOutput) -> String {
+        if mixer.isWaiting(source) { return L("\(output.name) desligado", "\(output.name) disconnected") }
+        if Audio.isSilent(output.uid) { return L("\(output.name) sem som", "\(output.name) is muted") }
+        return output.name
+    }
+}
+
+/// Volume of the app in the main panel: an upright bar, with mute and output below it.
+struct SideVolume: View {
+    static let width: CGFloat = 26
+    var source: AudioSource?
+    @ObservedObject var mixer: Mixer
+    var tint: Color
+
+    var body: some View {
+        VStack(spacing: 2) {
+            if let source {
+                let ready = !source.objects.isEmpty
+                UprightBar(fraction: mixer.volume(source), tint: tint) { mixer.set($0, for: source) }
+                    .help(L("Volume de \(source.name)", "\(source.name) volume"))
+                    .modifier(VolumeAccess(source: source, mixer: mixer))
+                    .padding(.bottom, 2)
+                    .allowsHitTesting(ready).opacity(ready ? 1 : 0.35)
+                MuteButton(source: source, mixer: mixer, tint: tint).allowsHitTesting(ready).opacity(ready ? 1 : 0.35)
+                if ready { OutputButton(source: source, mixer: mixer) }
+            }
+        }
+        .frame(width: SideVolume.width)
+    }
+}
+
+/// Like TrackBar, standing up.
+private struct UprightBar: View {
+    var fraction: Double
+    var tint: Color
+    var set: (Double) -> Void
+    @LocalState private var drag: Double?
+    @LocalState private var hover = false
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                Rectangle().fill(.white.opacity(0.18))
+                Rectangle().fill(tint).frame(height: geo.size.height * min(max(drag ?? fraction, 0), 1))
+            }
+            .frame(width: drag != nil ? 9 : hover ? 7.5 : 6)
+            .clipShape(Capsule())
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .onHover { hover = $0 }
+            .animation(.easeOut(duration: 0.15), value: hover)
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged {
+                    let f = min(max(1 - $0.location.y / geo.size.height, 0), 1)
+                    drag = f
+                    set(f)
+                }
+                .onEnded { _ in drag = nil })
+        }
+    }
+}
+
+private struct VolumeAccess: ViewModifier {
+    var source: AudioSource
+    @ObservedObject var mixer: Mixer
+
+    func body(content: Content) -> some View {
+        let volume = mixer.volume(source)
+        content.accessibilityElement().accessibilityLabel(L("Volume de \(source.name)", "\(source.name) volume"))
+            .accessibilityValue("\(Int((volume * 100).rounded()))%" + (mixer.saved(source) == nil ? "" : L(", guardado", ", saved")))
+            .accessibilityAdjustableAction { mixer.set(min(max(volume + ($0 == .increment ? 0.1 : -0.1), 0), 1), for: source) }
     }
 }

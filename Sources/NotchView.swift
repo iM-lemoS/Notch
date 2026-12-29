@@ -43,6 +43,9 @@ final class Hub {
         mixer = Mixer(media: media, settings: settings)
         guide = Guide(settings: settings)
         mixer.needs = { [guide] in guide.start($0, after: $1) }
+        mixer.outputLost = { [notices] source, output in
+            notices.show(Notice(symbol: "speaker.slash.fill", title: output.name, value: L("\(source.name) em pausa", "\(source.name) paused"), warning: true), for: 5)
+        }
     }
 
     var live: Live {
@@ -265,7 +268,7 @@ struct NotchView: View {
                     let bars = CGSize(width: 18, height: 15)
                     Bars(playing: track.playing, color: tint, style: prefs.barStyle)
                         .frame(width: bars.width, height: bars.height)
-                        .offset(x: open ? -Expanded.inset : -(wing - bars.width) / 2,
+                        .offset(x: open ? -Expanded.inset - (prefs.sideVolume ? SideVolume.width + Expanded.sideGap : 0) : -(wing - bars.width) / 2,
                                 y: open ? top + (Expanded.artwork - bars.height) / 2
                                     : hidden ? -metrics.barHeight : (metrics.barHeight - bars.height) / 2)
                         .opacity(prefs.compactBars && (onMusic || (compactMusic && !live.wide)) ? 1 : 0)
@@ -442,6 +445,7 @@ struct Artwork: View {
 struct Expanded: View {
     static let artwork: CGFloat = 60
     static let inset: CGFloat = 22
+    static let sideGap: CGFloat = 10
 
     let hub: Hub
     @ObservedObject var state: NotchState
@@ -497,46 +501,59 @@ struct Expanded: View {
     @ViewBuilder private var content: some View {
         if let track = media.track {
             VStack(spacing: 10) {
-                ZStack(alignment: .leading) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(track.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                        if prefs.showArtist, !track.artist.isEmpty {
-                            Text(track.artist).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
+                let current = mixer.current(bundle: track.bundle)
+                HStack(spacing: Expanded.sideGap) {
+                    VStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ZStack(alignment: .leading) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(track.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                                    if prefs.showArtist, !track.artist.isEmpty {
+                                        Text(track.artist).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
+                                    }
+                                }
+                                .lineLimit(1)
+                                .id([track.title, track.artist]).transition(.blurReplace)
+                            }
+                            if let current { OutputStatus(source: current, mixer: mixer, tint: Color(nsColor: tint)) }
                         }
-                    }
-                    .lineLimit(1)
-                    .id([track.title, track.artist]).transition(.blurReplace)
-                }
-                .animation(.smooth(duration: Swap.duration), value: [track.title, track.artist])
-                .frame(maxWidth: .infinity, minHeight: Expanded.artwork, maxHeight: Expanded.artwork, alignment: .leading)
-                .padding(.leading, Expanded.artwork + 14).padding(.trailing, prefs.compactBars ? 32 : 0)
-                .reveal(0, shown: shown, speed: prefs.speed)
+                        .animation(.smooth(duration: Swap.duration), value: [track.title, track.artist])
+                        .frame(maxWidth: .infinity, minHeight: Expanded.artwork, maxHeight: Expanded.artwork, alignment: .leading)
+                        .padding(.leading, Expanded.artwork + 14).padding(.trailing, prefs.compactBars ? 32 : 0)
+                        .reveal(0, shown: shown, speed: prefs.speed)
 
-                if prefs.showProgress {
-                    Progress(track: track, tint: Color(nsColor: tint), height: prefs.progressHeight, seek: media.seek)
-                        .reveal(1, shown: shown, speed: prefs.speed)
-                }
+                        if prefs.showProgress {
+                            Progress(track: track, tint: Color(nsColor: tint), height: prefs.progressHeight, seek: media.seek)
+                                .reveal(1, shown: shown, speed: prefs.speed)
+                        }
 
-                HStack(spacing: 18) {
-                    let skip = prefs.skipSeconds
-                    if prefs.showTrackButtons {
-                        ControlButton(symbol: "backward.fill", label: L("Anterior", "Previous"), action: media.previous)
+                        HStack(spacing: prefs.sideVolume ? 11 : 18) {
+                            let skip = prefs.skipSeconds
+                            if prefs.showTrackButtons {
+                                ControlButton(symbol: "backward.fill", label: L("Anterior", "Previous"), action: media.previous)
+                            }
+                            if prefs.showSkipButtons {
+                                ControlButton(symbol: "gobackward.\(skip)", label: L("Recuar \(skip) segundos", "Back \(skip) seconds")) { media.skip(-Double(skip)) }
+                            }
+                            ControlButton(symbol: track.playing ? "pause.fill" : "play.fill",
+                                          label: track.playing ? L("Pausa", "Pause") : L("Reproduzir", "Play"), size: 22, action: media.toggle)
+                            if prefs.showSkipButtons {
+                                ControlButton(symbol: "goforward.\(skip)", label: L("Avançar \(skip) segundos", "Forward \(skip) seconds")) { media.skip(Double(skip)) }
+                            }
+                            if prefs.showTrackButtons {
+                                ControlButton(symbol: "forward.fill", label: L("Seguinte", "Next"), action: media.next)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .overlay(alignment: .trailing) { sources }
+                        .reveal(2, shown: shown, speed: prefs.speed)
                     }
-                    if prefs.showSkipButtons {
-                        ControlButton(symbol: "gobackward.\(skip)", label: L("Recuar \(skip) segundos", "Back \(skip) seconds")) { media.skip(-Double(skip)) }
-                    }
-                    ControlButton(symbol: track.playing ? "pause.fill" : "play.fill",
-                                  label: track.playing ? L("Pausa", "Pause") : L("Reproduzir", "Play"), size: 22, action: media.toggle)
-                    if prefs.showSkipButtons {
-                        ControlButton(symbol: "goforward.\(skip)", label: L("Avançar \(skip) segundos", "Forward \(skip) seconds")) { media.skip(Double(skip)) }
-                    }
-                    if prefs.showTrackButtons {
-                        ControlButton(symbol: "forward.fill", label: L("Seguinte", "Next"), action: media.next)
+                    if prefs.sideVolume {
+                        SideVolume(source: current, mixer: mixer, tint: Color(nsColor: tint))
+                            .reveal(2, shown: shown, speed: prefs.speed)
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .overlay(alignment: .trailing) { sources }
-                .reveal(2, shown: shown, speed: prefs.speed)
+                .fixedSize(horizontal: false, vertical: true)
 
                 let others = hub.others(open: true)
                 if !others.isEmpty {

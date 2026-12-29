@@ -286,7 +286,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    func applicationWillTerminate(_ notification: Notification) { hub.media.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        hub.mixer.restoreMutes(all: true)
+        hub.media.stop()
+    }
 
     private func dragEvent(_ type: NSEvent.EventType) {
         let pasteboard = NSPasteboard(name: .drag)
