@@ -66,6 +66,7 @@ final class Agenda: ObservableObject {
     private var months: [Date] = []          // on screen, or seen a moment ago
     private var upcoming: [AgendaEvent] = [] // next hours, for the alerts
     private var dismissed: Set<String> = []
+    private var joined: String?
     private var timer: Timer?
     private var generation = 0
     private var observers: [Any] = []
@@ -221,7 +222,14 @@ final class Agenda: ObservableObject {
     func join(_ event: AgendaEvent) {
         guard let link = event.link else { return }
         NSWorkspace.shared.open(link)
+        joined = event.id
         dismiss(event)
+    }
+
+    /// The meeting a call most likely belongs to: the one joined from here, or the one with a video call that started closest to now.
+    func ongoing(at date: Date) -> AgendaEvent? {
+        let now = upcoming.filter { !$0.allDay && $0.link != nil && $0.start.addingTimeInterval(-Agenda.lateTime) <= date && $0.end > date }
+        return now.first { $0.id == joined } ?? now.min { abs($0.start.timeIntervalSince(date)) < abs($1.start.timeIntervalSince(date)) }
     }
 
     func open(_ event: AgendaEvent) {

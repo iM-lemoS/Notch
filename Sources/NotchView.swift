@@ -18,12 +18,19 @@ struct Live: Equatable {
     var timer = false
     var notice: Notice?
     var event: AgendaAlert?
+    var call: Microphone.Call?
     var others = 0 // other apps playing at the same time, shown next to the cover
     var rows = 0   // the same, in the open panel
     /// Text on the right (countdown or notice), which needs more room than the bars.
-    var wide: Bool { timer || event != nil || notice != nil }
+    var wide: Bool { top != .none }
+    /// Only one thing at a time: the most urgent.
+    enum Top { case call, notice, event, timer, none }
+    var top: Top {
+        if call?.muted == true { return .call }
+        return notice != nil ? .notice : event != nil ? .event : call != nil ? .call : timer ? .timer : .none
+    }
     /// The name of an event about to start, which has nowhere else to go on a display with a notch.
-    var named: Bool { notice == nil && event?.named == true }
+    var named: Bool { top == .event && event?.named == true }
 }
 
 /// Everything the app knows, shared by the notches on all displays.
@@ -38,17 +45,21 @@ final class Hub {
     let notices = Notices()
     let mixer: Mixer
     let agenda: Agenda
+    let microphone: Microphone
     let guide: Guide
     var openSettings: () -> Void = {}
 
-    init(defaults: UserDefaults = .standard, events: Agenda.Source = .system, now: @escaping () -> Date = Date.init) {
+    init(defaults: UserDefaults = .standard, events: Agenda.Source = .system, microphones: Microphone.Devices = .system, now: @escaping () -> Date = Date.init) {
         settings = Settings(defaults: defaults)
         agenda = Agenda(settings: settings, source: events, now: now)
+        microphone = Microphone(settings: settings, defaults: defaults, devices: microphones, now: now)
         shelf = Shelf(defaults: defaults)
         mixer = Mixer(media: media, settings: settings)
         guide = Guide(settings: settings)
         agenda.needsAccess = { [guide] in guide.start(.calendar) }
         guide.done = { [agenda] in if $0 == .calendar { agenda.updateAccess() } }
+        mixer.microphones = { [microphone] in microphone.received($0) }
+        microphone.began = { [settings, mixer] in if settings.prefs.pauseOnCall { mixer.pauseAll(except: $0) } }
         mixer.needs = { [guide] in guide.start($0, after: $1) }
         mixer.outputLost = { [notices] source, output in
             notices.show(Notice(symbol: "speaker.slash.fill", title: output.name, value: L("\(source.name) em pausa", "\(source.name) paused"), warning: true), for: 5)
@@ -58,7 +69,7 @@ final class Hub {
     var live: Live {
         let p = settings.prefs
         let music = media.track.map { $0.playing || !p.hideWhenPaused } ?? false
-        return Live(music: music, timer: countdown.active && p.compactTimer, notice: notices.current, event: agenda.alert,
+        return Live(music: music, timer: countdown.active && p.compactTimer, notice: notices.current, event: agenda.alert, call: microphone.call,
                     others: others(open: false).count, rows: others(open: true).count)
     }
 
@@ -92,15 +103,16 @@ struct Metrics: Equatable {
         p.compactArtwork && live.music ? CGFloat(live.others) * (compactCover + 4) : 0
     }
     /// `rows`: other apps shown under the controls.
-    func expandedSize(_ p: Prefs, rows: Int = 0, calendar: Bool = false) -> CGSize {
+    func expandedSize(_ p: Prefs, rows: Int = 0, calendar: Bool = false, call: Bool = false) -> CGSize {
+        let header = header + (call ? CallBar.height + 8 : 0)
         let width = max(p.panelWidth, notchWidth + (p.tabs.count > 3 ? 206 : 190))
         if calendar { return CGSize(width: max(width, p.weekNumbers ? 460 : 440), height: header + 220) }
         return CGSize(width: width, height: header + 168 - (p.showProgress ? 0 : 26) + CGFloat(rows) * 40)
     }
     /// Size of the transparent window: the panel plus room for the shadow and bounce.
     func canvas(_ p: Prefs) -> CGSize {
-        let size = expandedSize(p, rows: p.showSources && p.showTogether ? Hub.maxOthers : 0)
-        let month = p.showCalendar ? expandedSize(p, calendar: true) : .zero
+        let size = expandedSize(p, rows: p.showSources && p.showTogether ? Hub.maxOthers : 0, call: p.callMode)
+        let month = p.showCalendar ? expandedSize(p, calendar: true, call: p.callMode) : .zero
         return CGSize(width: max(size.width, month.width) + 80, height: max(size.height, month.height) + 50)
     }
 }
@@ -131,7 +143,7 @@ final class NotchState: ObservableObject {
         return CGSize(width: max(size.width, 220) + 180, height: size.height + 60)
     }
 
-    func expandedSize(_ live: Live, _ p: Prefs) -> CGSize { metrics.expandedSize(p, rows: tab == .music ? live.rows : 0, calendar: tab == .calendar) }
+    func expandedSize(_ live: Live, _ p: Prefs) -> CGSize { metrics.expandedSize(p, rows: tab == .music ? live.rows : 0, calendar: tab == .calendar, call: live.call != nil) }
 
     func compactSize(_ live: Live, _ p: Prefs) -> CGSize {
         let full = CGSize(width: metrics.gap(p, live) + metrics.wing(p, live) * 2, height: metrics.barHeight)
@@ -180,6 +192,7 @@ struct NotchView: View {
     @ObservedObject private var notices: Notices
     @ObservedObject private var mixer: Mixer
     @ObservedObject private var agenda: Agenda
+    @ObservedObject private var microphone: Microphone
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(hub: Hub, state: NotchState) {
@@ -191,6 +204,7 @@ struct NotchView: View {
         notices = hub.notices
         mixer = hub.mixer
         agenda = hub.agenda
+        microphone = hub.microphone
     }
 
     private struct Phase: Equatable { var open: Bool; var size: CGSize; var tab: Tab; var choosing: Bool }
@@ -208,7 +222,7 @@ struct NotchView: View {
         // When hidden, the pill keeps its width and retracts above the screen.
         let size = open ? panel : hidden ? CGSize(width: gap + wing * 2, height: 0) : compact
         let shape = NotchShape(ear: open ? 10 : 5, radius: open ? prefs.cornerRadius : 10)
-        let top = metrics.contentTop
+        let top = metrics.contentTop + (live.call == nil ? 0 : CallBar.height + 8)
         let onMusic = open && state.tab == .music && state.choosing == nil
         let compactMusic = !open && !hidden && live.music
 
@@ -239,7 +253,7 @@ struct NotchView: View {
                         } else if !hidden {
                             CompactInfo(live: live, countdown: countdown, tint: Color(nsColor: tint),
                                         title: metrics.hasNotch ? nil : compactTitle(live, prefs), name: live.named && metrics.hasNotch ? eventName(live) : nil,
-                                        showSymbol: live.notice != nil || !live.music || !prefs.compactArtwork, gap: gap, wing: wing)
+                                        showSymbol: [.notice, .call].contains(live.top) || !live.music || !prefs.compactArtwork, gap: gap, wing: wing)
                                 .frame(height: metrics.barHeight)
                                 .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.14)),
                                                         removal: .opacity.animation(.easeOut(duration: 0.06))))
@@ -263,7 +277,7 @@ struct NotchView: View {
                         .shadow(color: Color(nsColor: tint).opacity(onMusic && prefs.artworkGlow ? 0.75 : 0), radius: onMusic ? 14 : 0)
                         .offset(x: open ? Expanded.inset : start,
                                 y: open ? top : hidden ? -metrics.barHeight : 6)
-                        .opacity(onMusic || (compactMusic && prefs.compactArtwork && live.notice == nil && !(live.named && metrics.hasNotch)) ? 1 : 0)
+                        .opacity(onMusic || (compactMusic && prefs.compactArtwork && ![.notice, .call].contains(live.top) && !(live.named && metrics.hasNotch)) ? 1 : 0)
                         .allowsHitTesting(onMusic)
                         .transition(.opacity)
                 }
@@ -317,6 +331,9 @@ struct NotchView: View {
     }
 
     private func compactTitle(_ live: Live, _ p: Prefs) -> String? {
+        if live.top == .call, let call = live.call {
+            return call.muted ? L("Silenciado no Mac", "Muted on the Mac") : agenda.ongoing(at: Date()).map(agenda.title) ?? call.name
+        }
         if let notice = live.notice { return notice.title }
         if live.named || (live.event != nil && !live.music) { return eventName(live) }
         if live.music { return p.compactTitle ? media.track?.title : nil }
@@ -399,9 +416,22 @@ struct CompactInfo: View {
     var gap: CGFloat
     var wing: CGFloat
 
+    private var symbol: String {
+        switch live.top {
+        case .call: live.call?.muted == true ? "mic.slash.fill" : "mic.fill"
+        case .notice: live.notice?.symbol ?? ""
+        case .event: "calendar"
+        default: "timer"
+        }
+    }
+
     var body: some View {
-        let quiet = live.notice == nil && live.event?.urgent == false // gets its color in the last minute
-        let color = live.notice?.warning == true ? Color.orange : quiet ? .white.opacity(0.85) : tint
+        let color: Color = switch live.top {
+        case .call: live.call?.muted == true ? Microphone.red : tint
+        case .notice: live.notice?.warning == true ? .orange : tint
+        case .event: live.event?.urgent == true ? tint : .white.opacity(0.85) // gets its color in the last minute
+        default: tint
+        }
         HStack(spacing: 0) {
             Group {
                 if let name, let event = live.event {
@@ -411,7 +441,7 @@ struct CompactInfo: View {
                     }
                     .padding(.horizontal, 10).frame(maxWidth: .infinity, alignment: .leading)
                 } else if live.wide, showSymbol {
-                    Image(systemName: live.notice?.symbol ?? (live.event != nil ? "calendar" : "timer")).font(.system(size: 13, weight: .semibold)).foregroundStyle(color)
+                    Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(color)
                 } else { Color.clear }
             }
             .frame(width: wing)
@@ -422,7 +452,9 @@ struct CompactInfo: View {
             .frame(width: gap)
             .animation(.smooth(duration: Swap.duration), value: title)
             Group {
-                if let notice = live.notice {
+                if live.top == .call, let call = live.call {
+                    TimelineView(.periodic(from: call.since, by: 1)) { _ in Text(Microphone.duration(call.since, Date())) }
+                } else if let notice = live.notice {
                     Text(notice.value)
                 } else if let event = live.event {
                     // Minutes change when the event's own do, not the clock's.
@@ -488,6 +520,7 @@ struct Expanded: View {
     @ObservedObject var state: NotchState
     @ObservedObject var media: Media
     @ObservedObject var mixer: Mixer
+    @ObservedObject var microphone: Microphone
     var prefs: Prefs
     var tint: NSColor
     var cascade: Bool
@@ -499,6 +532,7 @@ struct Expanded: View {
         self.state = state
         media = hub.media
         mixer = hub.mixer
+        microphone = hub.microphone
         self.prefs = prefs
         self.tint = tint
         self.cascade = cascade
@@ -510,6 +544,10 @@ struct Expanded: View {
                    tint: Color(nsColor: tint), openSettings: hub.openSettings)
                 .frame(height: state.metrics.header)
                 .reveal(0, shown: shown, speed: prefs.speed)
+            if microphone.call != nil {
+                CallBar(microphone: microphone, agenda: hub.agenda, tint: Color(nsColor: tint)).padding(.horizontal, 16)
+                    .reveal(0, shown: shown, speed: prefs.speed).transition(.opacity)
+            }
             Group {
                 if let source = mixer.sources.first(where: { $0.id == state.choosing }) {
                     OutputPicker(source: source, mixer: mixer, tint: Color(nsColor: tint)) { state.choosing = nil }

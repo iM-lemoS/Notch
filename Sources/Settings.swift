@@ -60,6 +60,10 @@ struct Prefs: Codable, Equatable {
     var weekStart = 0 // see MonthGrid
     var weekNumbers = false
     var hideEventNames = false
+    // Calls
+    var callMode = true
+    var pauseOnCall = false
+    var ignoredMicrophoneApps: [String] = []
     // Files and tools
     var showShelf = true
     var openOnDrag = true
@@ -147,10 +151,11 @@ struct SettingsView: View {
             look.tabItem { Label(L("Aspeto", "Look"), systemImage: "paintbrush") }
             controls.tabItem { Label(L("Música", "Music"), systemImage: "music.note") }
             CalendarSettings(settings: settings, agenda: agenda).tabItem { Label(L("Calendário", "Calendar"), systemImage: "calendar") }
+            CallSettings(settings: settings).tabItem { Label(L("Chamadas", "Calls"), systemImage: "mic") }
             tools.tabItem { Label(L("Ficheiros e ferramentas", "Files and tools"), systemImage: "tray.full") }
         }
         .padding(.top, 8)
-        .frame(width: 560, height: 540)
+        .frame(width: 600, height: 540)
     }
 
     private var general: some View {
@@ -372,7 +377,7 @@ struct SettingsView: View {
 }
 
 /// Apps with a saved volume or output, each with a button to forget it.
-private struct SavedApps: View {
+struct SavedApps: View {
     @ObservedObject var memory: AppMemory
     /// At 100% nothing is saved, but the row stays while the window is open, so that it does not vanish mid-drag.
     @LocalState private var kept: Set<String> = []
@@ -404,7 +409,7 @@ private struct SavedApps: View {
         }
     }
 
-    private static func find(_ bundle: String) -> (name: String, icon: NSImage) {
+    static func find(_ bundle: String) -> (name: String, icon: NSImage) {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
             return (bundle, NSWorkspace.shared.icon(for: .application)) // no longer installed
         }

@@ -99,6 +99,7 @@ final class NotchController {
             pendingOpen = nil
             return
         }
+        if overMicrophone(point), panel.ignoresMouseEvents { panel.ignoresMouseEvents = false; watch() }
         if settings.prefs.trigger == .click {
             // Accept clicks while the pointer is over the notch; see `clicked`.
             if panel.ignoresMouseEvents { panel.ignoresMouseEvents = false; watch() }
@@ -115,10 +116,21 @@ final class NotchController {
         DispatchQueue.main.asyncAfter(deadline: .now() + settings.prefs.openDelay, execute: work)
     }
 
+    /// Over the microphone in the closed notch, which mutes with one click.
+    private func overMicrophone(_ point: NSPoint) -> Bool {
+        let live = hub.live
+        guard !state.expanded, live.top == .call, live.call?.canMute == true, hotRect().contains(point) else { return false }
+        return point.x < frame.midX - state.metrics.gap(settings.prefs, live) / 2
+    }
+
     /// Click on the closed notch. Returns true if the click was meant to open it.
     func clicked(in window: NSWindow?) -> Bool {
         guard window === panel, !state.expanded, hotRect().contains(NSEvent.mouseLocation) else { return false }
-        open()
+        if overMicrophone(NSEvent.mouseLocation) {
+            pendingOpen?.cancel()
+            pendingOpen = nil
+            hub.microphone.toggle()
+        } else { open() }
         return true
     }
 
@@ -298,6 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         hub.mixer.restoreMutes(all: true)
+        hub.microphone.stop()
         hub.media.stop()
     }
 

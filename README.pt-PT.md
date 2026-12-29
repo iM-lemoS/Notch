@@ -34,6 +34,10 @@ Várias apps a tocar ao mesmo tempo? Aparecem juntas, no notch fechado e por bai
 
 O mês completo, com um ponto por cada calendário que tenha algo nesse dia; escolhe um dia para ver os eventos. Dez minutos antes de um evento, o notch fechado começa a contar o tempo, e os eventos com link do Meet, Zoom, Teams ou Webex têm um botão Entrar. Usa os calendários que já tens no Mac, incluindo iCloud, Google e Outlook, e só os lê. O mês funciona sem nenhuma autorização.
 
+### Avisa quando o microfone está ligado
+
+Quando uma app começa a usar o microfone, o notch fechado mostra isso e há quanto tempo. Silencias com um clique: o ícone fica vermelho e não sai dali até voltares a ligá-lo, mesmo que mudes de microfone a meio. No fim da chamada, o microfone volta a ficar como estava. Se a chamada estiver no calendário, vês também o nome dela e quanto falta para acabar.
+
 ### Guarda os ficheiros à mão
 
 Arrasta ficheiros para o notch e ele abre-se. Guarda-os ali ou larga-os diretamente no AirDrop. Mais tarde, arrasta-os para fora ou envia-os por AirDrop, Mensagens ou Mail. O Notch só guarda a localização dos ficheiros: nunca os copia, move nem apaga.
@@ -76,6 +80,7 @@ O Notch não faz ligações à internet por si nem recolhe nada. As definições
 
 - **Depende de uma API privada do macOS.** Desde o macOS 15.4, só os processos da Apple conseguem ler o que está a tocar. O Notch corre o `/usr/bin/perl` do sistema com um pequeno helper que o lê. Uma atualização do macOS pode estragar isto, e por esta razão a app não pode estar na App Store.
 - O aviso de volume não substitui o indicador do macOS.
+- Silenciar o microfone no notch tira-lhe o som no Mac, em todas as apps. A app da chamada não sabe disso, por isso os outros continuam a ver-te como ligado; se também silenciares na app, tens de o ligar nos dois sítios. O Notch nunca ouve o microfone.
 - Anterior/seguinte e saltar dependem do que cada app ou site permite.
 - Enquanto uma app tem um volume ou uma saída próprios, o macOS pode indicar que o Notch está a gravar o áudio do sistema. A 100% e na mesma saída que o Mac, o Notch não mexe no som, e ao sair todas as apps voltam ao volume normal.
 - Para desinstalar, sai do Notch e move-o para o Lixo. Se ligaste "Abrir ao iniciar sessão", desliga primeiro essa opção.
@@ -96,6 +101,7 @@ git clone https://github.com/iM-lemoS/Notch.git && cd Notch && ./build.sh --inst
 | `Sources/Media.swift`, `Helper/NotchHelper.m` | Ler e controlar o que está a tocar |
 | `Sources/Mixer.swift`, `Sources/Browser.swift` | As apps que estão a tocar e o volume de cada uma; vídeos no browser |
 | `Sources/Agenda.swift`, `Sources/CalendarPanel.swift` | Leitura dos eventos e avisos; o separador do calendário |
+| `Sources/Microphone.swift` | Microfone em uso, e silenciá-lo |
 | `Sources/Guide.swift` | O guia para o que o macOS ou o browser precisam |
 | `Sources/Settings.swift`, `Sources/Language.swift` | Definições; textos nas duas línguas |
 

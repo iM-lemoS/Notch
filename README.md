@@ -34,6 +34,10 @@ Several apps playing at once? They show up together, in the closed notch and und
 
 The whole month, with a dot for each calendar that has something on that day; pick a day to see its events. Ten minutes before an event, the closed notch starts counting down, and events with a Meet, Zoom, Teams or Webex link get a Join button. It uses the calendars you already have on your Mac, including iCloud, Google and Outlook, and only reads them. The month works without any permission.
 
+### Tells you when the microphone is on
+
+When an app starts using a microphone, the closed notch shows it and for how long. Mute it with one click: the icon turns red and stays there until you turn it back on, even if you change microphone halfway. When the call ends, the microphone goes back to how it was. If the call is in your calendar, you also see its name and how long is left.
+
 ### Keeps your files at hand
 
 Drag files to the notch and it opens. Keep them there, or drop them straight on AirDrop. Later, drag them back out or send them by AirDrop, Messages or Mail. The shelf only remembers where files are: it never copies, moves or deletes them.
@@ -76,6 +80,7 @@ Notch makes no network connections of its own and collects nothing. Settings and
 
 - **It relies on a private macOS API.** Since macOS 15.4, only Apple's own processes can read what is playing. Notch runs the system's `/usr/bin/perl` with a small helper that reads it. A macOS update could break this, and it rules out the App Store.
 - The volume notice does not replace the macOS volume indicator.
+- Muting the microphone from the notch silences it on the Mac, in every app. The call app does not know about it, so the others still see you as unmuted; if you also mute in the app, you have to turn it on in both places. Notch never listens to the microphone.
 - Previous/next and seeking depend on what each app or website supports.
 - While an app has its own volume or output, macOS may show that Notch is recording system audio. At 100% and on the same output as the Mac, Notch does not touch the sound, and quitting it gives every app its normal volume back.
 - To uninstall, quit Notch and move it to the Trash. If you turned on "Open at login", turn it off first.
@@ -96,6 +101,7 @@ git clone https://github.com/iM-lemoS/Notch.git && cd Notch && ./build.sh --inst
 | `Sources/Media.swift`, `Helper/NotchHelper.m` | Reading and controlling what is playing |
 | `Sources/Mixer.swift`, `Sources/Browser.swift` | The apps that are playing and the volume of each one; videos in the browser |
 | `Sources/Agenda.swift`, `Sources/CalendarPanel.swift` | Reading events and alerts; the calendar tab |
+| `Sources/Microphone.swift` | Microphone in use, and muting it |
 | `Sources/Guide.swift` | The guide for what macOS or the browser needs |
 | `Sources/Settings.swift`, `Sources/Language.swift` | Settings; texts in both languages |
 

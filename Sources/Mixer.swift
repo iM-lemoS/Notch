@@ -84,6 +84,8 @@ final class Mixer: ObservableObject {
     @Published private(set) var outputs: [pid_t: SoundOutput] = [:]
     @Published private(set) var devices: [SoundOutput] = []
     /// The output chosen for an app was disconnected.
+    /// Every app that is using a microphone.
+    var microphones: ([MicrophoneUse]) -> Void = { _ in }
     var outputLost: (AudioSource, SoundOutput) -> Void = { _, _ in }
     private var waiting: Set<pid_t> = []                  // their output is disconnected: silent until it comes back
     private var placed: Set<pid_t> = []                   // output already decided: by the user, by memory, or because it failed
@@ -261,14 +263,22 @@ final class Mixer: ObservableObject {
 
     /// Playing on through the Mac could let everyone hear what was in the headphones.
     private func lost(_ source: AudioSource, _ output: SoundOutput) {
-        if source.media?.playing == true {
-            switch control(source) {
-            case .none: break
-            case .browser where !settings.prefs.browserControl: break
-            default: togglePlay(source)
-            }
-        }
+        pause(source)
         outputLost(source, output)
+    }
+
+    /// Only where it needs nothing else from the user.
+    private func pause(_ source: AudioSource) {
+        guard source.media?.playing == true else { return }
+        switch control(source) {
+        case .none: break
+        case .browser where !settings.prefs.browserControl: break
+        default: togglePlay(source)
+        }
+    }
+
+    func pauseAll(except app: NSRunningApplication) {
+        sources.filter { $0.id != app.processIdentifier }.forEach(pause)
     }
 
     /// Waits for the slider to stop, so that what it goes through on the way to silence is not saved.
@@ -391,7 +401,9 @@ final class Mixer: ObservableObject {
     /// What tells that an app started or stopped playing. macOS 27 sends nothing for `IsRunningOutput`, and
     /// `IsRunning` does not change if the app was already using the microphone; its output devices do.
     private static let playEvents = [address(kAudioProcessPropertyIsRunning),
-                                     address(kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput)]
+                                     address(kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput),
+                                     // The same, for microphones.
+                                     address(kAudioProcessPropertyIsRunningInput), address(kAudioProcessPropertyDevices, kAudioObjectPropertyScopeInput)]
 
     /// Changes come in groups; one read is enough for all of them.
     private func refresh() {
@@ -433,6 +445,15 @@ final class Mixer: ObservableObject {
             if Mixer.number(id, kAudioProcessPropertyIsRunningOutput, UInt32(0)) != 0 { source.audible = true }
             found[source.id] = source
         }
+        var recording: [pid_t: (app: NSRunningApplication, devices: [AudioDeviceID])] = [:]
+        for id in ids {
+            guard let app = processes[id]?.app, Mixer.number(id, kAudioProcessPropertyIsRunningInput, UInt32(0)) != 0 else { continue }
+            recording[app.processIdentifier, default: (app, [])].devices += MicrophoneDevice.list(id, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeInput)
+        }
+        microphones(recording.values.map { item in
+            let found = MicrophoneDevice.microphones(item.devices)
+            return MicrophoneUse(app: item.app, inputs: found.uids, canMute: found.canMute)
+        })
         for client in clients where !client.title.isEmpty || client.playing {
             guard let app = Mixer.owner(of: client.pid) else { continue }
             var source = found[app.processIdentifier] ?? AudioSource(app: app)
