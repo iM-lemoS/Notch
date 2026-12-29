@@ -109,6 +109,8 @@ Precisas das Command Line Tools do Xcode (`xcode-select --install`). O Xcode com
 git clone https://github.com/iM-lemoS/Notch.git && cd Notch && ./build.sh --install
 ```
 
+A app das Releases é sempre assinada com a mesma chave, por isso o macOS mantém as autorizações quando atualizas. Essa chave não está neste repositório: uma app compilada por ti tem uma assinatura nova de cada vez, e o macOS volta a perguntar.
+
 | Ficheiro | O que é |
 | --- | --- |
 | `Sources/main.swift` | App, janelas, rato e arrastar |

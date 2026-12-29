@@ -25,10 +25,22 @@ rm build/Notch-arm64 build/Notch-x86_64
 clang -O2 -Wall -fobjc-arc -dynamiclib -framework Foundation -mmacosx-version-min=$MIN \
   -arch arm64 -arch arm64e -arch x86_64 Helper/NotchHelper.m -o "$APP/Contents/Resources/NotchHelper.dylib"
 
-# Ad-hoc signature: no Apple developer account needed.
-codesign --force --sign - "$APP/Contents/Resources/NotchHelper.dylib"
-codesign --force --sign - "$APP"
-echo "Built $APP"
+# No Apple developer account needed. With Notch's own key, which is not in the repository, macOS sees every
+# version as the same app and keeps its permissions. Without it, the signature is new in each build.
+KEYS="$HOME/Library/Application Support/Notch Signing"
+if [ -f "$KEYS/notch.keychain-db" ]; then
+  security unlock-keychain -p "$(cat "$KEYS/password")" "$KEYS/notch.keychain-db"
+  ID=$(openssl x509 -in "$KEYS/Notch Signing.pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)
+  SIGN=(--sign "$ID" --keychain "$KEYS/notch.keychain-db")
+  SIGNED="with Notch's own key"
+else
+  SIGN=(--sign -)
+  SIGNED="without a key: macOS will ask for the permissions again"
+fi
+codesign --force "${SIGN[@]}" "$APP/Contents/Resources/NotchHelper.dylib"
+codesign --force "${SIGN[@]}" "$APP"
+[ ! -f "$KEYS/notch.keychain-db" ] || security lock-keychain "$KEYS/notch.keychain-db"
+echo "Built $APP, signed $SIGNED"
 
 case "${1:-}" in
   --install)

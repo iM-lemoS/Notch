@@ -109,6 +109,8 @@ You need the Xcode Command Line Tools (`xcode-select --install`). Full Xcode is 
 git clone https://github.com/iM-lemoS/Notch.git && cd Notch && ./build.sh --install
 ```
 
+The app from Releases is always signed with the same key, so macOS keeps its permissions when you update. That key is not in this repository: an app you build yourself has a new signature each time, and macOS asks again.
+
 | Path | What it is |
 | --- | --- |
 | `Sources/main.swift` | App, windows, pointer and drag handling |
