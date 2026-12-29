@@ -3,11 +3,14 @@ import Combine
 import SwiftUI
 
 final class NotchPanel: NSPanel {
+    static let high = Level(rawValue: Int(CGWindowLevelForKey(.draggingWindow)) - 1)
+    static let belowMenus = Level(rawValue: Level.popUpMenu.rawValue - 1)
+
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         // As high as it can be and still receive files: macOS offers no drags to windows above this level,
         // it gives the files to whatever is behind them.
-        level = .init(rawValue: Int(CGWindowLevelForKey(.draggingWindow)) - 1)
+        level = NotchPanel.high
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         isOpaque = false
         backgroundColor = .clear
@@ -34,8 +37,17 @@ final class NotchController {
     static private(set) var menuOpen = false
     static func followMenus() {
         for (name, open) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in menuOpen = open }
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                menuOpen = open
+                if open { return setLevel(NotchPanel.belowMenus) }
+                // Not before the menu has faded out, or it would end behind the panel.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if !menuOpen { setLevel(NotchPanel.high) } }
+            }
         }
+    }
+    /// macOS shows menus below the level of the panel, which would cover them.
+    private static func setLevel(_ level: NSWindow.Level) {
+        for case let panel as NotchPanel in NSApp.windows where panel.level != level { panel.level = level }
     }
     var isOpen: Bool { state.expanded }
 
