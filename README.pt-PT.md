@@ -28,6 +28,8 @@ Spotify, Música, um vídeo no browser. Vê a capa, põe a tocar ou em pausa, sa
 
 <img src="docs/pt/music.jpg" alt="Controlos de música abertos no notch">
 
+Várias apps a tocar ao mesmo tempo? Aparecem juntas, no notch fechado e por baixo dos controlos quando ele abre; o botão ao lado dos controlos mostra a lista completa. Silencia ou muda o volume de cada uma em separado (macOS 14.2 ou mais recente), e põe o Spotify e a Música a tocar ou em pausa quando quiseres. Nas outras apps, como os browsers, o macOS só deixa fazê-lo enquanto são a fonte principal, normalmente a última que começou a tocar; nos outros casos, o botão abre a app. O Chrome e o Brave não têm este limite: na primeira vez que usas o botão deles, um guia curto ajuda-te a ligar o que for preciso.
+
 ### Guarda os ficheiros à mão
 
 Arrasta ficheiros para o notch e ele abre-se. Guarda-os ali ou larga-os diretamente no AirDrop. Mais tarde, arrasta-os para fora ou envia-os por AirDrop, Mensagens ou Mail. O Notch só guarda a localização dos ficheiros: nunca os copia, move nem apaga.
@@ -60,7 +62,9 @@ O Notch não faz ligações à internet por si nem recolhe nada. As definições
 
 | O macOS pode pedir | Para quê | Se recusares |
 | --- | --- | --- |
-| Controlar o Spotify | O Spotify ignora o comando do sistema para saltar na música, por isso o Notch usa AppleScript | Saltar e a barra de progresso não funcionam no Spotify; o resto funciona |
+| Controlar o Spotify ou a Música | O Spotify ignora o comando do sistema para saltar na música, e o macOS só passa o play e a pausa à fonte principal, por isso o Notch usa AppleScript | Saltar e a barra de progresso não funcionam no Spotify, nem o play e a pausa na lista de fontes; o resto funciona |
+| Controlar o Chrome ou o Brave | Pôr os vídeos deles a tocar ou em pausa com outra app a tocar. Só pede quando usas o botão deles pela primeira vez. O Notch guia-te depois para ligares Visualização → Programador → Permitir JavaScript de eventos Apple no browser. Com isso ligado, qualquer app que autorizes a controlar o browser pode ler e alterar as páginas onde tens sessão iniciada; o Notch só mexe no vídeo e no áudio | Só dá para pôr vídeos do browser a tocar ou em pausa enquanto ele for a fonte principal |
+| Gravação do áudio do sistema | O macOS não tem volume por app, por isso o Notch silencia a app e volta a tocar o som dela com o volume que escolheste. Só pede quando mudas o volume de uma app pela primeira vez; nada é guardado | Não dá para mudar o volume de cada app; o resto funciona |
 | Acesso a uma pasta | Mostrar a pré-visualização dos ficheiros que lá deixaste | Vês um ícone genérico |
 
 ## Convém saber
@@ -68,6 +72,7 @@ O Notch não faz ligações à internet por si nem recolhe nada. As definições
 - **Depende de uma API privada do macOS.** Desde o macOS 15.4, só os processos da Apple conseguem ler o que está a tocar. O Notch corre o `/usr/bin/perl` do sistema com um pequeno helper que o lê. Uma atualização do macOS pode estragar isto, e por esta razão a app não pode estar na App Store.
 - O aviso de volume não substitui o indicador do macOS.
 - Anterior/seguinte e saltar dependem do que cada app ou site permite.
+- Enquanto uma app tem um volume próprio, o macOS pode indicar que o Notch está a gravar o áudio do sistema. A 100% o Notch não mexe no som, e ao sair todas as apps voltam ao volume normal.
 - Para desinstalar, sai do Notch e move-o para o Lixo. Se ligaste "Abrir ao iniciar sessão", desliga primeiro essa opção.
 
 ## Compilar a partir do código
@@ -84,6 +89,8 @@ git clone https://github.com/iM-lemoS/Notch.git && cd Notch && ./build.sh --inst
 | `Sources/NotchView.swift` | A interface do notch e as animações |
 | `Sources/Shelf.swift`, `Sources/Tools.swift` | Ficheiros; temporizador, som, bateria e manter acordado |
 | `Sources/Media.swift`, `Helper/NotchHelper.m` | Ler e controlar o que está a tocar |
+| `Sources/Mixer.swift`, `Sources/Browser.swift` | As apps que estão a tocar e o volume de cada uma; vídeos no browser |
+| `Sources/Guide.swift` | O guia para o que o macOS ou o browser precisam |
 | `Sources/Settings.swift`, `Sources/Language.swift` | Definições; textos nas duas línguas |
 
 Contribuições são bem-vindas: vê o [CONTRIBUTING.md](CONTRIBUTING.md#português).

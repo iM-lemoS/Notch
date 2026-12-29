@@ -1,1 +1,2 @@
-"NSAppleEventsUsageDescription" = "To skip back and forward in Spotify.";
+"NSAppleEventsUsageDescription" = "To play, pause and skip in the apps you control from the notch.";
+"NSAudioCaptureUsageDescription" = "To change the volume of each app separately. Nothing is recorded or saved.";
