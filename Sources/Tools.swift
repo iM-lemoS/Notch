@@ -236,25 +236,32 @@ struct ToolsPanel: View {
     @ObservedObject var audio: Audio
     @ObservedObject var awake: Awake
     var tint: Color
+    var openPrompter: () -> Void
 
     var body: some View {
         VStack(spacing: 10) {
             card { timer }
             HStack(spacing: 10) {
                 card { volume }
-                Button(action: awake.toggle) {
-                    VStack(spacing: 4) {
-                        Image(systemName: awake.on ? "cup.and.saucer.fill" : "cup.and.saucer").font(.system(size: 15, weight: .medium))
-                        Text(L("Acordado", "Awake")).font(.system(size: 9, weight: .medium))
-                    }
-                    .foregroundStyle(awake.on ? .black : .white.opacity(0.85))
-                    .frame(width: 66).frame(maxHeight: .infinity)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(awake.on ? tint : .white.opacity(0.08)))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help(L("Não deixar o ecrã adormecer", "Keep the display awake"))
+                tile("text.alignleft", L("Teleponto", "Prompter"), help: L("Ler um texto por baixo da câmara", "Read a text right under the camera"), openPrompter)
+                tile(awake.on ? "cup.and.saucer.fill" : "cup.and.saucer", L("Acordado", "Awake"), on: awake.on,
+                     help: L("Não deixar o ecrã adormecer", "Keep the display awake"), awake.toggle)
             }
         }
+    }
+
+    private func tile(_ symbol: String, _ name: String, on: Bool = false, help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: symbol).font(.system(size: 15, weight: .medium)).frame(height: 18)
+                Text(name).font(.system(size: 9, weight: .medium))
+            }
+            .foregroundStyle(on ? .black : .white.opacity(0.85))
+            .frame(width: 62).frame(maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(on ? tint : .white.opacity(0.08)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(help)
     }
 
     private func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {

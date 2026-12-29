@@ -50,6 +50,10 @@ A timer that keeps counting in the closed notch, volume, sound output, a switch 
 
 <img src="docs/en/tools.jpg" alt="Timer, volume and keep awake in the notch">
 
+### A teleprompter under the camera
+
+Paste a text, or drop in a `.txt` or `.md` file, and it rolls up right below the camera, so you can read it while looking almost at the lens. Choose the speed, size and width. Hover to pause, swipe with two fingers to go back or forward. If you share your whole screen, others may see the text: share just one window.
+
 ### Works on every display
 
 Screens without a notch get a small pill at the top center, with everything the notch has. Choose which displays show it.
@@ -102,6 +106,7 @@ git clone https://github.com/iM-lemoS/Notch.git && cd Notch && ./build.sh --inst
 | `Sources/Mixer.swift`, `Sources/Browser.swift` | The apps that are playing and the volume of each one; videos in the browser |
 | `Sources/Agenda.swift`, `Sources/CalendarPanel.swift` | Reading events and alerts; the calendar tab |
 | `Sources/Microphone.swift` | Microphone in use, and muting it |
+| `Sources/Prompter.swift` | The teleprompter and the window for its text |
 | `Sources/Guide.swift` | The guide for what macOS or the browser needs |
 | `Sources/Settings.swift`, `Sources/Language.swift` | Settings; texts in both languages |
 

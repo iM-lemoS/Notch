@@ -46,6 +46,7 @@ final class Hub {
     let mixer: Mixer
     let agenda: Agenda
     let microphone: Microphone
+    let prompter: Prompter
     let guide: Guide
     var openSettings: () -> Void = {}
 
@@ -53,6 +54,7 @@ final class Hub {
         settings = Settings(defaults: defaults)
         agenda = Agenda(settings: settings, source: events, now: now)
         microphone = Microphone(settings: settings, defaults: defaults, devices: microphones, now: now)
+        prompter = Prompter(settings: settings, defaults: defaults, now: now)
         shelf = Shelf(defaults: defaults)
         mixer = Mixer(media: media, settings: settings)
         guide = Guide(settings: settings)
@@ -109,17 +111,23 @@ struct Metrics: Equatable {
         if calendar { return CGSize(width: max(width, p.weekNumbers ? 460 : 440), height: header + 220) }
         return CGSize(width: width, height: header + 168 - (p.showProgress ? 0 : 26) + CGFloat(rows) * 40)
     }
+    /// The teleprompter: narrow, so that the eyes do not move from side to side.
+    func promptSize(_ p: Prefs) -> CGSize {
+        CGSize(width: max(p.promptWidth, notchWidth + 150), height: header + 8 + Prompter.lineHeight(p.promptSize) * Prompter.visible)
+    }
     /// Size of the transparent window: the panel plus room for the shadow and bounce.
     func canvas(_ p: Prefs) -> CGSize {
         let size = expandedSize(p, rows: p.showSources && p.showTogether ? Hub.maxOthers : 0, call: p.callMode)
         let month = p.showCalendar ? expandedSize(p, calendar: true, call: p.callMode) : .zero
-        return CGSize(width: max(size.width, month.width) + 80, height: max(size.height, month.height) + 50)
+        let prompt = promptSize(p)
+        return CGSize(width: max(size.width, month.width, prompt.width) + 80, height: max(size.height, month.height, prompt.height) + 50)
     }
 }
 
 final class NotchState: ObservableObject {
     @Published var expanded = false
     @Published var fullscreen = false
+    @Published var prompting = false // the teleprompter takes the place of everything else
     @Published var tab = Tab.music
     @Published var catching = false // files are being dragged somewhere: ready to receive them
     @Published var dragging = false // files are being dragged here
@@ -143,7 +151,9 @@ final class NotchState: ObservableObject {
         return CGSize(width: max(size.width, 220) + 180, height: size.height + 60)
     }
 
-    func expandedSize(_ live: Live, _ p: Prefs) -> CGSize { metrics.expandedSize(p, rows: tab == .music ? live.rows : 0, calendar: tab == .calendar, call: live.call != nil) }
+    func expandedSize(_ live: Live, _ p: Prefs) -> CGSize {
+        prompting ? metrics.promptSize(p) : metrics.expandedSize(p, rows: tab == .music ? live.rows : 0, calendar: tab == .calendar, call: live.call != nil)
+    }
 
     func compactSize(_ live: Live, _ p: Prefs) -> CGSize {
         let full = CGSize(width: metrics.gap(p, live) + metrics.wing(p, live) * 2, height: metrics.barHeight)
@@ -223,7 +233,7 @@ struct NotchView: View {
         let size = open ? panel : hidden ? CGSize(width: gap + wing * 2, height: 0) : compact
         let shape = NotchShape(ear: open ? 10 : 5, radius: open ? prefs.cornerRadius : 10)
         let top = metrics.contentTop + (live.call == nil ? 0 : CallBar.height + 8)
-        let onMusic = open && state.tab == .music && state.choosing == nil
+        let onMusic = open && !state.prompting && state.tab == .music && state.choosing == nil
         let compactMusic = !open && !hidden && live.music
 
         // Background and content are layers over a rectangle of the exact size, so nothing
@@ -237,14 +247,18 @@ struct NotchView: View {
             .overlay {
                 Backdrop(style: prefs.background, strength: prefs.backgroundStrength, tint: Color(nsColor: tint),
                          cover: media.track == nil ? nil : media.backdrop, coverID: media.coverID, header: metrics.header)
-                    .opacity(open ? 1 : 0)
+                    .opacity(open && !state.prompting ? 1 : 0)
                     .clipShape(shape)
                     .allowsHitTesting(false)
             }
             .overlay {
                 Color.clear
                     .overlay(alignment: .top) {
-                        if open {
+                        if open, state.prompting {
+                            PrompterView(prompter: hub.prompter, prefs: prefs, header: metrics.header, tint: Color(nsColor: tint))
+                                .frame(width: panel.width, height: panel.height, alignment: .top)
+                                .transition(.opacity)
+                        } else if open {
                             Expanded(hub: hub, state: state, prefs: prefs, tint: tint, cascade: prefs.cascade && !reduceMotion)
                                 .id(prefs.language)
                                 .frame(width: panel.width, height: panel.height, alignment: .top)
@@ -567,7 +581,7 @@ struct Expanded: View {
                         .padding(.horizontal, 16).padding(.bottom, 16)
                         .reveal(1, shown: shown, speed: prefs.speed)
                 case .tools:
-                    ToolsPanel(countdown: hub.countdown, audio: hub.audio, awake: hub.awake, tint: Color(nsColor: tint))
+                    ToolsPanel(countdown: hub.countdown, audio: hub.audio, awake: hub.awake, tint: Color(nsColor: tint), openPrompter: hub.prompter.openEditor)
                         .padding(.horizontal, 16).padding(.bottom, 16)
                         .reveal(1, shown: shown, speed: prefs.speed)
                 } }

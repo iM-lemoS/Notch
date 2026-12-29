@@ -66,6 +66,7 @@ final class NotchController {
     }
 
     func close() {
+        if state.prompting { hub.prompter.stop() } // its display is gone
         pendingOpen?.cancel()
         watchTimer?.invalidate()
         panel.close()
@@ -136,6 +137,7 @@ final class NotchController {
 
     /// Opens for a moment, to try out the settings.
     func preview() {
+        guard !state.prompting else { return }
         holdUntil = Date().addingTimeInterval(1.6)
         state.expanded ? watch() : open()
     }
@@ -143,7 +145,7 @@ final class NotchController {
     /// Files are being dragged. Gets ready to receive them at once, because macOS takes a moment to notice
     /// that the window accepts the mouse; near the notch, opens the area to drop them.
     func filesDragged(at point: NSPoint) {
-        guard settings.prefs.showShelf, settings.prefs.openOnDrag else { return }
+        guard settings.prefs.showShelf, settings.prefs.openOnDrag, !state.prompting else { return }
         if !state.catching { state.catching = true }
         if panel.ignoresMouseEvents { panel.ignoresMouseEvents = false }
         if !state.expanded {
@@ -173,6 +175,10 @@ final class NotchController {
     /// Horizontal two-finger swipe: switches tab or track, once per gesture.
     func scrolled(_ event: NSEvent) {
         guard event.window === panel, state.expanded else { return }
+        if state.prompting {
+            let line = Prompter.lineHeight(settings.prefs.promptSize)
+            return hub.prompter.move(by: -event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? line : 1))
+        }
         if event.phase == .began { swipe = 0 }
         guard event.phase == .changed, swipe.isFinite, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else { return }
         swipe += event.scrollingDeltaX
@@ -219,7 +225,26 @@ final class NotchController {
         watchTimer = timer
     }
 
+    var hasNotch: Bool { state.metrics.hasNotch }
+
+    /// Stays open until the user closes it, and shows nothing else meanwhile.
+    func prompt(_ on: Bool) {
+        guard on != state.prompting else { return }
+        pendingOpen?.cancel()
+        pendingOpen = nil
+        // Hides it from some screen sharing apps. macOS lets others see it anyway, so the window with the text warns about it.
+        panel.sharingType = on ? .none : .readOnly
+        panel.ignoresMouseEvents = !on
+        state.prompting = on
+        state.expanded = on
+        if on { watch() } else {
+            watchTimer?.invalidate()
+            watchTimer = nil
+        }
+    }
+
     private func checkMouse() {
+        if state.prompting { return hub.prompter.hold(hotRect().contains(NSEvent.mouseLocation)) }
         if hotRect().contains(NSEvent.mouseLocation) || Date() < holdUntil
             || (state.expanded && !openedByDrag && NSEvent.pressedMouseButtons != 0) {
             outsideSince = nil
@@ -249,6 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dragCount = 0
     private var settingsWindow: NSWindow?
     private var guideWindow: GuideWindow?
+    private var prompterWindow: PrompterWindow?
     private var settingsObserver: AnyCancellable?
     private var notches: [CGDirectDisplayID: NotchController] = [:]
     private var monitors: [Any] = []
@@ -266,6 +292,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hub.mixer.start()
         hub.agenda.start()
         guideWindow = GuideWindow(guide: hub.guide)
+        let editor = PrompterWindow(prompter: hub.prompter, settings: settings)
+        prompterWindow = editor
+        hub.prompter.began = { [weak self, weak editor] in
+            guard let self else { return }
+            // Where the camera is; without a notch, the display where the text was written.
+            let here = (editor?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+            let notch = self.notches.values.first(where: \.hasNotch) ?? here.flatMap { self.notches[$0] } ?? self.notches.values.first
+            editor?.hide()
+            notch?.prompt(true)
+        }
+        hub.prompter.ended = { [weak self] in self?.notches.values.forEach { $0.prompt(false) } }
         settingsObserver = settings.$prefs.dropFirst().removeDuplicates().receive(on: DispatchQueue.main)
             .sink { [weak self] prefs in
                 self?.statusItem.isVisible = prefs.menuBarIcon
@@ -422,6 +459,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(NSMenuItem(title: L("Fechar", "Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
         appItem.submenu = appMenu
         main.addItem(appItem)
+        // Without these, pasting with the keyboard does not work in the teleprompter's text.
+        let editItem = NSMenuItem(), edit = NSMenu(title: L("Editar", "Edit"))
+        for (title, action, key) in [(L("Anular", "Undo"), Selector(("undo:")), "z"), (L("Refazer", "Redo"), Selector(("redo:")), "Z"),
+                                     (L("Cortar", "Cut"), #selector(NSText.cut(_:)), "x"), (L("Copiar", "Copy"), #selector(NSText.copy(_:)), "c"),
+                                     (L("Colar", "Paste"), #selector(NSText.paste(_:)), "v"), (L("Selecionar tudo", "Select All"), #selector(NSText.selectAll(_:)), "a")] {
+            edit.addItem(NSMenuItem(title: title, action: action, keyEquivalent: key))
+        }
+        editItem.submenu = edit
+        main.addItem(editItem)
         NSApp.mainMenu = main
     }
 

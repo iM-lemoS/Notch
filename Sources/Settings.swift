@@ -64,6 +64,11 @@ struct Prefs: Codable, Equatable {
     var callMode = true
     var pauseOnCall = false
     var ignoredMicrophoneApps: [String] = []
+    // Teleprompter
+    var promptSpeed = 130.0 // words per minute
+    var promptSize = 22.0
+    var promptWidth = 380.0
+    var promptCountdown = true
     // Files and tools
     var showShelf = true
     var openOnDrag = true

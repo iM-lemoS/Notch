@@ -50,6 +50,10 @@ Um temporizador que continua a contar no notch fechado, volume, saída de som, u
 
 <img src="docs/pt/tools.jpg" alt="Temporizador, volume e manter acordado no notch">
 
+### Um teleponto por baixo da câmara
+
+Cola um texto, ou arrasta um ficheiro `.txt` ou `.md`, e ele vai subindo mesmo por baixo da câmara, para leres a olhar quase para ela. Escolhes a velocidade, o tamanho e a largura. Passa o rato por cima para fazer pausa e desliza com dois dedos para andar para trás ou para a frente. Se partilhares o ecrã inteiro, os outros podem ver o texto: partilha só uma janela.
+
 ### Funciona em todos os ecrãs
 
 Os ecrãs sem notch recebem uma pequena pílula no topo, ao centro, com tudo o que o notch tem. Escolhe em que ecrãs aparece.
@@ -102,6 +106,7 @@ git clone https://github.com/iM-lemoS/Notch.git && cd Notch && ./build.sh --inst
 | `Sources/Mixer.swift`, `Sources/Browser.swift` | As apps que estão a tocar e o volume de cada uma; vídeos no browser |
 | `Sources/Agenda.swift`, `Sources/CalendarPanel.swift` | Leitura dos eventos e avisos; o separador do calendário |
 | `Sources/Microphone.swift` | Microfone em uso, e silenciá-lo |
+| `Sources/Prompter.swift` | O teleponto e a janela do texto dele |
 | `Sources/Guide.swift` | O guia para o que o macOS ou o browser precisam |
 | `Sources/Settings.swift`, `Sources/Language.swift` | Definições; textos nas duas línguas |
 
