@@ -6,7 +6,7 @@
   &nbsp;·&nbsp; <a href="docs/en/notch.mp4">Watch the video</a>
   &nbsp;·&nbsp; <b>English</b> &nbsp;·&nbsp; <a href="README.pt-PT.md">Português</a>
 </p>
-<p align="center"><a href="docs/en/notch.mp4"><img src="docs/en/notch.gif" width="820" alt="The Notch video: the notch changes song, picks where each app plays, joins a meeting, mutes the microphone and removes the background of a picture"></a></p>
+<p align="center"><a href="docs/en/notch.mp4"><img src="docs/en/notch.gif" width="820" alt="The Notch video: the notch changes song, picks where each app plays, joins a meeting, mutes the microphone, removes the background of a picture and arranges the windows"></a></p>
 
 ## Install
 

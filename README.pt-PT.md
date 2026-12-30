@@ -6,7 +6,7 @@
   &nbsp;·&nbsp; <a href="docs/pt/notch.mp4">Ver o vídeo</a>
   &nbsp;·&nbsp; <a href="README.md">English</a> &nbsp;·&nbsp; <b>Português</b>
 </p>
-<p align="center"><a href="docs/pt/notch.mp4"><img src="docs/pt/notch.gif" width="820" alt="O vídeo do Notch: o notch muda de música, escolhe onde toca cada app, entra numa reunião, silencia o microfone e tira o fundo a uma imagem"></a></p>
+<p align="center"><a href="docs/pt/notch.mp4"><img src="docs/pt/notch.gif" width="820" alt="O vídeo do Notch: o notch muda de música, escolhe onde toca cada app, entra numa reunião, silencia o microfone, tira o fundo a uma imagem e arruma as janelas"></a></p>
 
 ## Instalar
 
