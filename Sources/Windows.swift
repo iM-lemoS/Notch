@@ -37,11 +37,11 @@ struct WindowLayout: Equatable, Identifiable {
         tall ? zones.map { CGRect(x: $0.minY, y: $0.minX, width: $0.height, height: $0.width) } : zones
     }
 
-    /// The zone on a display, with the same space around and between windows.
+    /// The zone on a display, with space between windows but not at the edges: one that fills the display fills all of it.
     static func frame(_ zone: CGRect, in area: CGRect, gap: CGFloat) -> CGRect {
-        let width = area.width - gap, height = area.height - gap
-        let left = (area.minX + gap + zone.minX * width).rounded(), top = (area.minY + gap + zone.minY * height).rounded()
-        let right = (area.minX + zone.maxX * width).rounded(), bottom = (area.minY + zone.maxY * height).rounded()
+        let width = area.width + gap, height = area.height + gap
+        let left = (area.minX + zone.minX * width).rounded(), top = (area.minY + zone.minY * height).rounded()
+        let right = (area.minX + zone.maxX * width - gap).rounded(), bottom = (area.minY + zone.maxY * height - gap).rounded()
         return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 
