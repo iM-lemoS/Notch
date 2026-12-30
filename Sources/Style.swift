@@ -15,12 +15,20 @@ extension EnvironmentValues {
 struct NotchStyled<Content: View>: View {
     @ObservedObject var media: Media
     @ObservedObject var settings: Settings
+    var backdrop = true
     var content: Content
 
     init(media: Media, settings: Settings, @ViewBuilder content: () -> Content) {
         self.media = media
         self.settings = settings
         self.content = content()
+    }
+
+    /// Without the background, for what draws its own.
+    static func plain(media: Media, settings: Settings, @ViewBuilder content: () -> Content) -> NotchStyled {
+        var view = NotchStyled(media: media, settings: settings, content: content)
+        view.backdrop = false
+        return view
     }
 
     var body: some View {
@@ -30,7 +38,7 @@ struct NotchStyled<Content: View>: View {
             .tint(tint)
             .toggleStyle(NotchToggle())
             .buttonStyle(NotchButton())
-            .background { WindowBackdrop(tint: tint, glass: settings.prefs.background == .glass, strength: settings.prefs.backgroundStrength).ignoresSafeArea() }
+            .background { if backdrop { WindowBackdrop(tint: tint, glass: settings.prefs.background == .glass, strength: settings.prefs.backgroundStrength).ignoresSafeArea() } }
             .environment(\.colorScheme, .dark)
             .animation(.smooth(duration: Swap.duration), value: tint)
     }

@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/icon.png" width="160" alt="Notch icon"></p>
 <h1 align="center">Notch</h1>
-<p align="center"><b>Your Mac has a notch. Give it a job.</b><br>Music, sound for each app, calendar, calls, files, teleprompter and timer, one hover away on every display.<br>Free, open source, no account, no trial.</p>
+<p align="center"><b>Your Mac has a notch. Give it a job.</b><br>Music, sound for each app, calendar, calls, files, windows, teleprompter and timer, one hover away on every display.<br>Free, open source, no account, no trial.</p>
 <p align="center">
   <a href="https://github.com/iM-lemoS/Notch/releases/latest/download/Notch.zip"><b>⬇ Download for Mac</b></a>
   &nbsp;·&nbsp; <a href="docs/en/notch.mp4">Watch the video</a>
@@ -74,6 +74,12 @@ A timer that keeps counting in the closed notch, volume, sound output, a switch 
 
 <img src="docs/en/tools.jpg" alt="Timer, volume and keep awake in the notch">
 
+### Arranges your windows
+
+Drag a window up to the notch and it opens with eight ways to divide the display: halves, thirds, quarters and more. Glass on the display shows where the window will go; drop it and it is there. Notch then suggests your other windows for the space that is left. Drag a window out and it gets its size back. Pick the layouts you want and the space between windows in the settings.
+
+<img src="docs/en/windows.jpg" alt="The layouts in the notch, with the left half chosen">
+
 ### A teleprompter under the camera
 
 Paste a text, or drop in a `.txt` or `.md` file, and it rolls up right below the camera, so you can read it while looking almost at the lens. Choose the speed, size and width. Hover to pause, swipe with two fingers to go back or forward. Or turn off the automatic scrolling and move the text yourself. If you share your whole screen, others may see the text: share just one window.
@@ -110,11 +116,13 @@ Notch makes no network connections of its own and collects nothing. Settings and
 | Control of Chrome or Brave | To play and pause their videos while another app is playing. Asked only when you first use their button. Notch then guides you to turn on View → Developer → Allow JavaScript from Apple Events in the browser. With that on, any app you allow to control the browser can read and change pages where you are signed in; Notch only touches video and audio | Browser videos can only be played or paused while the browser is the main source |
 | System audio recording | macOS has no volume per app, so Notch silences the app and plays its sound again at the volume you chose. Asked only the first time you change the volume or output of one app; nothing is saved | The volume of each app cannot be changed; everything else works |
 | Full access to your calendars | To show your events and tell you before they start. macOS has no read-only option; Notch never creates or changes events. Asked only when you click "Show my events" | The calendar shows the month without events or alerts |
+| Accessibility | Move and resize the windows you drag to the notch, and read their titles to suggest them for the rest of the display. macOS uses the same permission for controlling the Mac; Notch uses it for nothing else. It only asks the first time you drop a window in the notch | Windows stay where you leave them; everything else works |
 | Access to a folder | To show previews of files you left on the shelf, save there the files you create from them, and show new screenshots and downloads if you turn that on. Notch only looks at the names of what arrives | You see a generic icon, and no new files from that folder |
 
 ## Good to know
 
 - **It relies on a private macOS API.** Since macOS 15.4, only Apple's own processes can read what is playing. Notch runs the system's `/usr/bin/perl` with a small helper that reads it. A macOS update could break this, and it rules out the App Store.
+- macOS can also fill the display with a window dragged to the top. To leave only Notch, turn off "Drag windows to menu bar to fill screen" in System Settings → Desktop & Dock. Some windows have a fixed or smallest size and do not fill their zone.
 - The volume notice does not replace the macOS volume indicator.
 - Muting the microphone from the notch silences it on the Mac, in every app. The call app does not know about it, so the others still see you as unmuted; if you also mute in the app, you have to turn it on in both places. Notch never listens to the microphone.
 - Previous/next and seeking depend on what each app or website supports.
@@ -143,6 +151,7 @@ The app from Releases is always signed with the same key, so macOS keeps its per
 | `Sources/Microphone.swift` | Microphone in use, and muting it |
 | `Sources/Arrivals.swift` | New screenshots and downloads |
 | `Sources/Style.swift`, `Sources/Glass.swift` | The look of the windows; the glass |
+| `Sources/Windows.swift`, `Sources/WindowPicker.swift` | Moving windows and following them while they are dragged; the layouts, on the notch and on the display |
 | `Sources/Prompter.swift` | The teleprompter and the window for its text |
 | `Sources/Guide.swift` | The guide for what macOS or the browser needs |
 | `Sources/Settings.swift`, `Sources/Language.swift` | Settings; texts in both languages |

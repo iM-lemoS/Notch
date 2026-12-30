@@ -11,6 +11,7 @@ final class Guide: ObservableObject {
         case browser(AudioSource)      // Chrome and Brave
         case calendar                  // events
         case folders([URL])            // files that have just arrived
+        case windows                   // moving the windows of other apps
     }
 
     @Published private(set) var need: Need?
@@ -57,6 +58,7 @@ final class Guide: ObservableObject {
         case .capture: "Privacy_AudioCapture"
         case .calendar: "Privacy_Calendars"
         case .folders: "Privacy_FilesAndFolders"
+        case .windows: "Privacy_Accessibility"
         default: "Privacy_Automation"
         }
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
@@ -76,6 +78,8 @@ final class Guide: ObservableObject {
             if CapturePermission.status == .granted { finish() }
         case .calendar:
             if Agenda.systemAccess == .allowed { finish() }
+        case .windows:
+            if WindowSystem.system.allowed() { finish() }
         case .folders(let urls):
             checking = true
             DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -200,6 +204,12 @@ struct GuideView: View {
                             settingsButton
                         }
                         note(L("O Notch só vê que ficheiros chegam. Não os copia, move nem envia.", "Notch only sees which files arrive. It does not copy, move or send them."))
+                    case .windows:
+                        row(0, L("Liga o Notch na lista", "Turn Notch on in the list")) {
+                            text(L("Nas Definições do Sistema, em Acessibilidade, procura **Notch** e liga o interruptor.", "In System Settings, under Accessibility, find **Notch** and turn on its switch."))
+                            settingsButton
+                        }
+                        note(L("O macOS usa a mesma autorização para mover janelas e para controlar o Mac. O Notch só a usa para saber os nomes das janelas e para as pôr no sítio que escolhes.", "macOS uses the same permission for moving windows and for controlling the Mac. Notch only uses it to read the names of the windows and to put them where you choose."))
                     case .automation(let source):
                         row(0, L("Liga \(source.name) na lista", "Turn \(source.name) on in the list")) {
                             text(L("Nas Definições do Sistema, procura **Notch** e liga **\(source.name)**.", "In System Settings, find **Notch** and turn on **\(source.name)**."))
@@ -235,7 +245,7 @@ struct GuideView: View {
 
     private func icon(_ need: Guide.Need) -> NSImage {
         switch need {
-        case .capture, .calendar, .folders: NSApp.applicationIconImage
+        case .capture, .calendar, .folders, .windows: NSApp.applicationIconImage
         case .automation(let source), .browser(let source): source.app.icon ?? NSApp.applicationIconImage
         }
     }
@@ -245,6 +255,7 @@ struct GuideView: View {
         case .capture: L("Mudar o volume de cada app", "Change the volume of each app")
         case .calendar: L("Mostrar os teus eventos", "Show your events")
         case .folders: L("Mostrar os ficheiros novos", "Show new files")
+        case .windows: L("Arrumar as janelas", "Arrange your windows")
         case .automation(let source), .browser(let source): L("Controlar \(source.name) no notch", "Control \(source.name) from the notch")
         }
     }
@@ -286,6 +297,7 @@ struct GuideView: View {
                 switch need {
                 case .capture: text(L("Já podes mudar o volume de cada app no notch.", "You can now change the volume of each app from the notch."))
                 case .calendar: text(L("Os teus eventos já aparecem no notch.", "Your events now show in the notch."))
+                case .windows: text(L("Já podes arrastar janelas para o notch.", "You can now drag windows to the notch."))
                 case .folders: text(L("Os ficheiros novos já aparecem no notch.", "New files now show in the notch."))
                 case .automation(let source), .browser(let source):
                     text(L("Já podes pôr \(source.name) a tocar ou em pausa no notch.", "You can now play and pause \(source.name) from the notch."))

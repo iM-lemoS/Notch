@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/icon.png" width="160" alt="Ícone do Notch"></p>
 <h1 align="center">Notch</h1>
-<p align="center"><b>O teu Mac tem um notch. Dá-lhe que fazer.</b><br>Música, som de cada app, calendário, chamadas, ficheiros, teleponto e temporizador, em todos os ecrãs, só com um passar do rato.<br>Grátis, de código aberto, sem conta e sem período de teste.</p>
+<p align="center"><b>O teu Mac tem um notch. Dá-lhe que fazer.</b><br>Música, som de cada app, calendário, chamadas, ficheiros, janelas, teleponto e temporizador, em todos os ecrãs, só com um passar do rato.<br>Grátis, de código aberto, sem conta e sem período de teste.</p>
 <p align="center">
   <a href="https://github.com/iM-lemoS/Notch/releases/latest/download/Notch.zip"><b>⬇ Transferir para Mac</b></a>
   &nbsp;·&nbsp; <a href="docs/pt/notch.mp4">Ver o vídeo</a>
@@ -74,6 +74,12 @@ Um temporizador que continua a contar no notch fechado, volume, saída de som, u
 
 <img src="docs/pt/tools.jpg" alt="Temporizador, volume e manter acordado no notch">
 
+### Arruma as tuas janelas
+
+Arrasta uma janela até ao notch e ele abre com oito maneiras de dividir o ecrã: metades, terços, quartos e mais. Um vidro no ecrã mostra onde a janela vai ficar; larga-a e já está. A seguir, o Notch sugere as tuas outras janelas para o espaço que sobra. Se arrastares uma janela para fora, volta ao tamanho que tinha. Nas definições escolhes as divisões que queres e o espaço entre janelas.
+
+<img src="docs/pt/windows.jpg" alt="As divisões no notch, com a metade esquerda escolhida">
+
 ### Um teleponto por baixo da câmara
 
 Cola um texto, ou arrasta um ficheiro `.txt` ou `.md`, e ele vai subindo mesmo por baixo da câmara, para leres a olhar quase para ela. Escolhes a velocidade, o tamanho e a largura. Passa o rato por cima para fazer pausa e desliza com dois dedos para andar para trás ou para a frente. Ou desliga o andamento automático e faz tu o scroll do texto. Se partilhares o ecrã inteiro, os outros podem ver o texto: partilha só uma janela.
@@ -110,11 +116,13 @@ O Notch não faz ligações à internet por si nem recolhe nada. As definições
 | Controlar o Chrome ou o Brave | Pôr os vídeos deles a tocar ou em pausa com outra app a tocar. Só pede quando usas o botão deles pela primeira vez. O Notch guia-te depois para ligares Visualização → Programador → Permitir JavaScript de eventos Apple no browser. Com isso ligado, qualquer app que autorizes a controlar o browser pode ler e alterar as páginas onde tens sessão iniciada; o Notch só mexe no vídeo e no áudio | Só dá para pôr vídeos do browser a tocar ou em pausa enquanto ele for a fonte principal |
 | Gravação do áudio do sistema | O macOS não tem volume por app, por isso o Notch silencia a app e volta a tocar o som dela com o volume que escolheste. Só pede quando mudas o volume ou a saída de uma app pela primeira vez; nada é guardado | Não dá para mudar o volume de cada app; o resto funciona |
 | Acesso total aos calendários | Mostrar os teus eventos e avisar antes de começarem. O macOS não tem uma opção só de leitura; o Notch nunca cria nem altera eventos. Só pede quando clicas em "Mostrar os meus eventos" | O calendário mostra o mês, sem eventos nem avisos |
+| Acessibilidade | Mover e redimensionar as janelas que arrastas para o notch e ler os títulos delas, para as sugerir para o resto do ecrã. O macOS usa a mesma autorização para controlar o Mac; o Notch não a usa para mais nada. Só pede quando largas uma janela no notch pela primeira vez | As janelas ficam onde as deixares; o resto funciona |
 | Acesso a uma pasta | Mostrar a pré-visualização dos ficheiros da prateleira, guardar os que crias a partir deles e, se ligares essa opção, as capturas e os downloads novos. O Notch só vê os nomes do que chega | Vês um ícone genérico, e não aparecem ficheiros novos dessa pasta |
 
 ## Convém saber
 
 - **Depende de uma API privada do macOS.** Desde o macOS 15.4, só os processos da Apple conseguem ler o que está a tocar. O Notch corre o `/usr/bin/perl` do sistema com um pequeno helper que o lê. Uma atualização do macOS pode estragar isto, e por esta razão a app não pode estar na App Store.
+- O macOS também pode encher o ecrã com uma janela arrastada para o topo. Para ficar só o Notch, desliga "Arrastar janelas para a barra de menus para que preencham o ecrã" em Definições do Sistema → Secretária e Dock. Algumas janelas têm um tamanho fixo ou mínimo e não enchem a divisão.
 - O aviso de volume não substitui o indicador do macOS.
 - Silenciar o microfone no notch tira-lhe o som no Mac, em todas as apps. A app da chamada não sabe disso, por isso os outros continuam a ver-te como ligado; se também silenciares na app, tens de o ligar nos dois sítios. O Notch nunca ouve o microfone.
 - Anterior/seguinte e saltar dependem do que cada app ou site permite.
@@ -143,6 +151,7 @@ A app das Releases é sempre assinada com a mesma chave, por isso o macOS manté
 | `Sources/Microphone.swift` | Microfone em uso, e silenciá-lo |
 | `Sources/Arrivals.swift` | Capturas e downloads novos |
 | `Sources/Style.swift`, `Sources/Glass.swift` | O visual das janelas; o vidro |
+| `Sources/Windows.swift`, `Sources/WindowPicker.swift` | Mover janelas e segui-las enquanto são arrastadas; as divisões, no notch e no ecrã |
 | `Sources/Prompter.swift` | O teleponto e a janela do texto dele |
 | `Sources/Guide.swift` | O guia para o que o macOS ou o browser precisam |
 | `Sources/Settings.swift`, `Sources/Language.swift` | Definições; textos nas duas línguas |

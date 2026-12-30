@@ -71,6 +71,11 @@ struct Prefs: Codable, Equatable {
     var promptWidth = 380.0
     var promptCountdown = true
     var promptManual = false // moved by hand, with two fingers
+    // Windows
+    var windows = true
+    var hiddenLayouts: [String] = []
+    var windowGap = 8.0
+    var fillRest = true
     // Files and tools
     var showShelf = true
     var reduceQuality = FileTools.Quality.medium
@@ -159,6 +164,7 @@ struct SettingsView: View {
     static let size = NSSize(width: 760, height: 580)
     @ObservedObject var settings: Settings
     var agenda: Agenda
+    var windows: Windows
     var preview: () -> Void
     @LocalState private var login = SMAppService.mainApp.status == .enabled
     @LocalState private var loginError: String?
@@ -177,6 +183,7 @@ struct SettingsView: View {
                     case .music: controls
                     case .calendar: CalendarSettings(settings: settings, agenda: agenda)
                     case .calls: CallSettings(settings: settings)
+                    case .windows: WindowSettings(settings: settings, windows: windows)
                     case .tools: tools
                     }
                 }
@@ -189,7 +196,7 @@ struct SettingsView: View {
     }
 
     enum Section: CaseIterable {
-        case general, motion, look, music, calendar, calls, tools
+        case general, motion, look, music, calendar, calls, windows, tools
         var name: String {
             switch self {
             case .general: L("Geral", "General")
@@ -198,6 +205,7 @@ struct SettingsView: View {
             case .music: L("Música", "Music")
             case .calendar: L("Calendário", "Calendar")
             case .calls: L("Chamadas", "Calls")
+            case .windows: L("Janelas", "Windows")
             case .tools: L("Ficheiros e ferramentas", "Files and tools")
             }
         }
@@ -209,6 +217,7 @@ struct SettingsView: View {
             case .music: "music.note"
             case .calendar: "calendar"
             case .calls: "mic.fill"
+            case .windows: "rectangle.split.2x1.fill"
             case .tools: "tray.full.fill"
             }
         }

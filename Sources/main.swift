@@ -57,6 +57,7 @@ final class NotchController {
     private let hub: Hub
     private var settings: Settings { hub.settings }
     private var frame: NSRect
+    private var area: NSRect // without the menu bar and the Dock
     private var pendingOpen: DispatchWorkItem?
     private var watchTimer: Timer?
     private var outsideSince: Date?
@@ -68,6 +69,7 @@ final class NotchController {
         self.displayID = displayID
         self.hub = hub
         frame = screen.frame
+        area = screen.visibleFrame
         state = NotchState(metrics: NotchController.metrics(for: screen))
         let view = FirstMouseHostingView(rootView: NotchView(hub: hub, state: state))
         view.sizingOptions = []
@@ -79,6 +81,7 @@ final class NotchController {
 
     func update(screen: NSScreen) {
         frame = screen.frame
+        area = screen.visibleFrame
         let metrics = NotchController.metrics(for: screen)
         if metrics != state.metrics { state.metrics = metrics }
         if !settings.prefs.tabs.contains(state.tab), state.tab != .sources || !settings.prefs.showSources { state.tab = .music }
@@ -95,12 +98,12 @@ final class NotchController {
     }
 
     private static func metrics(for screen: NSScreen) -> Metrics {
-        let top = screen.safeAreaInsets.top
+        let top = screen.safeAreaInsets.top, tall = screen.frame.height > screen.frame.width
         if top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
-            return Metrics(hasNotch: true, notchWidth: right.minX - left.maxX, barHeight: top)
+            return Metrics(hasNotch: true, notchWidth: right.minX - left.maxX, barHeight: top, tall: tall)
         }
         let menuBar = screen.frame.maxY - screen.visibleFrame.maxY
-        return Metrics(hasNotch: false, notchWidth: 0, barHeight: (20...40).contains(menuBar) ? menuBar : 26)
+        return Metrics(hasNotch: false, notchWidth: 0, barHeight: (20...40).contains(menuBar) ? menuBar : 26, tall: tall)
     }
 
     /// Area that opens (or keeps open) the panel.
@@ -192,6 +195,41 @@ final class NotchController {
             self.state.catching = false
             if !self.state.expanded { self.panel.ignoresMouseEvents = true }
         }
+    }
+
+    /// Close enough to the notch for a window being dragged to matter.
+    func isNear(_ point: NSPoint) -> Bool { frame.insetBy(dx: 0, dy: -1).contains(point) && point.y > frame.maxY - 160 }
+
+    /// A window of another app is being dragged. In the menu bar, by the notch, opens the layouts; the zone under the pointer is where it goes.
+    func windowDragged(_ window: OtherWindow, at point: NSPoint) {
+        guard !state.prompting else { return }
+        if state.arranging == nil {
+            let width = max(state.compactSize(hub.live, settings.prefs).width, 200) + 120
+            // Not below the menu bar: that is where windows at the top of the display are moved around.
+            guard frame.insetBy(dx: 0, dy: -1).contains(point), abs(point.x - frame.midX) <= width / 2, point.y >= frame.maxY - state.metrics.barHeight - 3 else { return }
+            pendingOpen?.cancel()
+            pendingOpen = nil
+            watchTimer?.invalidate()
+            watchTimer = nil
+            panel.ignoresMouseEvents = true
+            if settings.prefs.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+            state.arranging = window
+            state.expanded = true
+        } else if !hotRect().insetBy(dx: -24, dy: -24).contains(point) { return stopArranging() }
+        let grid = state.metrics.picker(settings.prefs), corner = CGPoint(x: frame.midX - grid.size.width / 2, y: frame.maxY)
+        let target = grid.zone(at: CGPoint(x: point.x - corner.x, y: corner.y - point.y)).map {
+            Windows.Target(layout: $0.layout, index: $0.index, tall: state.metrics.tall, area: area.flipped, gap: settings.prefs.windowGap)
+        }
+        if let target, target != hub.windows.target, settings.prefs.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+        hub.windows.aim(target)
+    }
+
+    /// `dropped`: the window goes to the zone, which stays lit until it gets there.
+    func stopArranging(dropped: Bool = false) {
+        guard state.arranging != nil else { return }
+        if !dropped { hub.windows.aim(nil) }
+        state.expanded = false
+        state.arranging = nil
     }
 
     /// Horizontal two-finger swipe: switches tab or track, once per gesture.
@@ -301,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: NSWindow?
     private var guideWindow: GuideWindow?
     private var prompterWindow: PrompterWindow?
+    private var overlays: WindowOverlays?
     private var settingsObserver: AnyCancellable?
     private var notches: [CGDirectDisplayID: NotchController] = [:]
     private var monitors: [Any] = []
@@ -321,6 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hub.agenda.start()
         hub.arrivals.start()
         guideWindow = GuideWindow(guide: hub.guide, media: hub.media, settings: settings)
+        overlays = WindowOverlays(windows: hub.windows, media: hub.media, settings: settings)
         let editor = PrompterWindow(prompter: hub.prompter, settings: settings, media: hub.media)
         prompterWindow = editor
         hub.prompter.began = { [weak self, weak editor] in
@@ -345,6 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
             workspace.addObserver(self, selector: #selector(scheduleFullscreenCheck), name: name, object: nil)
         }
+        workspace.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
 
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseUp]
         if let m = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in self?.mouseMoved() }) {
@@ -384,9 +425,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func dragEvent(_ type: NSEvent.EventType) {
         let pasteboard = NSPasteboard(name: .drag)
         switch type {
-        case .leftMouseDown: dragCount = pasteboard.changeCount
-        case .leftMouseUp: notches.values.forEach { $0.dragEnded() }
+        case .leftMouseDown:
+            dragCount = pasteboard.changeCount
+            notches.values.forEach { $0.stopArranging() }
+            hub.windows.pressed(at: NSEvent.mouseLocation.flipped)
+        case .leftMouseUp:
+            notches.values.forEach { $0.dragEnded(); $0.stopArranging(dropped: true) }
+            hub.windows.released()
         default:
+            let mouse = NSEvent.mouseLocation
+            if let window = hub.windows.dragged(to: mouse.flipped, near: notches.values.contains { $0.isNear(mouse) }) {
+                return notches.values.forEach { $0.windowDragged(window, at: mouse) }
+            }
             guard pasteboard.changeCount != dragCount, pasteboard.types?.contains(.fileURL) == true else { return }
             let point = NSEvent.mouseLocation
             notches.values.forEach { $0.filesDragged(at: point) }
@@ -418,6 +468,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let point = NSEvent.mouseLocation
         notches.values.forEach { $0.mouseMoved(to: point) }
     }
+
+    @objc private func spaceChanged() { hub.windows.dismiss() }
 
     @objc private func syncScreens() {
         var current: Set<CGDirectDisplayID> = []
@@ -505,7 +557,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openSettings() {
         if settingsWindow == nil {
             let view = NotchStyled(media: hub.media, settings: settings) { [settings, hub] in
-                SettingsView(settings: settings, agenda: hub.agenda) { [weak self] in self?.notches.values.forEach { $0.preview() } }
+                SettingsView(settings: settings, agenda: hub.agenda, windows: hub.windows) { [weak self] in self?.notches.values.forEach { $0.preview() } }
             }
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
             window.title = L("Definições do Notch", "Notch Settings")

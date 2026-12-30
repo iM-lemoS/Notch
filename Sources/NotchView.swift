@@ -52,9 +52,10 @@ final class Hub {
     let arrivals: Arrivals
     let files: FileActions
     let guide: Guide
+    let windows: Windows
     var openSettings: () -> Void = {}
 
-    init(defaults: UserDefaults = .standard, events: Agenda.Source = .system, microphones: Microphone.Devices = .system, now: @escaping () -> Date = Date.init) {
+    init(defaults: UserDefaults = .standard, events: Agenda.Source = .system, microphones: Microphone.Devices = .system, system: WindowSystem = .system, now: @escaping () -> Date = Date.init) {
         settings = Settings(defaults: defaults)
         agenda = Agenda(settings: settings, source: events, now: now)
         microphone = Microphone(settings: settings, defaults: defaults, devices: microphones, now: now)
@@ -64,12 +65,15 @@ final class Hub {
         mixer = Mixer(media: media, settings: settings)
         guide = Guide(settings: settings)
         files = FileActions(settings: settings, shelf: shelf, arrivals: arrivals, notices: notices)
+        windows = Windows(settings: settings, system: system)
+        windows.needsAccess = { [guide] in guide.start(.windows) }
         agenda.needsAccess = { [guide] in guide.start(.calendar) }
         arrivals.needsAccess = { [guide, arrivals] in guide.start(.folders(arrivals.denied)) }
-        guide.done = { [agenda, arrivals] need in
+        guide.done = { [agenda, arrivals, windows] need in
             switch need {
             case .calendar: agenda.updateAccess()
             case .folders: arrivals.retry()
+            case .windows: windows.accessGranted()
             default: break
             }
         }
@@ -101,6 +105,7 @@ struct Metrics: Equatable {
     var hasNotch: Bool
     var notchWidth: CGFloat
     var barHeight: CGFloat
+    var tall = false // a display standing on its side
 
     /// Top strip of the panel, with the tabs and status on either side of the notch.
     var header: CGFloat { hasNotch ? barHeight : 30 }
@@ -129,13 +134,14 @@ struct Metrics: Equatable {
     func promptSize(_ p: Prefs) -> CGSize {
         CGSize(width: max(p.promptWidth, notchWidth + 150), height: header + 8 + Prompter.lineHeight(p.promptSize) * Prompter.visible)
     }
+    func picker(_ p: Prefs) -> PickerGrid { PickerGrid(layouts: WindowLayout.shown(p), metrics: self) }
     /// Size of the transparent window: the panel plus room for the shadow and bounce.
     func canvas(_ p: Prefs) -> CGSize {
         let size = expandedSize(p, rows: p.showSources && p.showTogether ? Hub.maxOthers : 0, call: p.callMode)
         let files = p.showShelf ? expandedSize(p, strip: Arrivals.Strip.recents.height, call: p.callMode) : .zero
         let month = p.showCalendar ? expandedSize(p, calendar: true, call: p.callMode) : .zero
-        let prompt = promptSize(p)
-        return CGSize(width: max(size.width, month.width, prompt.width) + 80, height: max(size.height, files.height, month.height, prompt.height) + 50)
+        let prompt = promptSize(p), picker = p.windows ? picker(p).size : .zero
+        return CGSize(width: max(size.width, month.width, prompt.width, picker.width) + 80, height: max(size.height, files.height, month.height, prompt.height, picker.height) + 50)
     }
 }
 
@@ -143,6 +149,7 @@ final class NotchState: ObservableObject {
     @Published var expanded = false
     @Published var fullscreen = false
     @Published var prompting = false // the teleprompter takes the place of everything else
+    @Published var arranging: OtherWindow? // a window is being dragged here, and the layouts take the place of everything else
     @Published var tab = Tab.music
     @Published var catching = false // files are being dragged somewhere: ready to receive them
     @Published var dragging = false // files are being dragged here
@@ -167,7 +174,7 @@ final class NotchState: ObservableObject {
     }
 
     func expandedSize(_ live: Live, _ p: Prefs) -> CGSize {
-        prompting ? metrics.promptSize(p) : metrics.expandedSize(p, rows: tab == .music ? live.rows : 0, strip: tab == .shelf ? live.strip.height : 0, calendar: tab == .calendar, call: live.call != nil)
+        prompting ? metrics.promptSize(p) : arranging != nil ? metrics.picker(p).size : metrics.expandedSize(p, rows: tab == .music ? live.rows : 0, strip: tab == .shelf ? live.strip.height : 0, calendar: tab == .calendar, call: live.call != nil)
     }
 
     func compactSize(_ live: Live, _ p: Prefs) -> CGSize {
@@ -250,7 +257,7 @@ struct NotchView: View {
         let size = open ? panel : hidden ? CGSize(width: gap + wing * 2, height: 0) : compact
         let shape = NotchShape(ear: open ? 10 : 5, radius: open ? prefs.cornerRadius : 10)
         let top = metrics.contentTop + (live.call == nil ? 0 : CallBar.height + 8)
-        let onMusic = open && !state.prompting && state.tab == .music && state.choosing == nil
+        let onMusic = open && !state.prompting && state.arranging == nil && state.tab == .music && state.choosing == nil
         let compactMusic = !open && !hidden && live.music
         let glass = open && !state.prompting && prefs.background == .glass
 
@@ -279,6 +286,9 @@ struct NotchView: View {
                             PrompterView(prompter: hub.prompter, prefs: prefs, header: metrics.header, tint: Color(nsColor: tint))
                                 .frame(width: panel.width, height: panel.height, alignment: .top)
                                 .transition(.opacity)
+                        } else if open, let window = state.arranging {
+                            WindowPicker(windows: hub.windows, window: window, grid: metrics.picker(prefs), tint: Color(nsColor: tint), cascade: prefs.cascade && !reduceMotion, speed: prefs.speed)
+                                .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.1))))
                         } else if open {
                             Expanded(hub: hub, state: state, prefs: prefs, tint: tint, cascade: prefs.cascade && !reduceMotion)
                                 .id(prefs.language)
